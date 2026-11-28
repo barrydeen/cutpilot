@@ -348,9 +348,13 @@ impl Engine {
                     settings.fps = cutpilot_core::Fps::from_int(30);
                 }
                 settings.fps.validate().map_err(EngineError::Validation)?;
-                if width.unwrap_or(3840) % 2 != 0 || height.unwrap_or(2160) % 2 != 0 {
+                if !settings.width.is_multiple_of(2)
+                    || !(2..=7680).contains(&settings.width)
+                    || !settings.height.is_multiple_of(2)
+                    || !(2..=7680).contains(&settings.height)
+                {
                     return Err(EngineError::Validation(
-                        "width and height must be even numbers".into(),
+                        "width and height must be even numbers between 2 and 7680".into(),
                     ));
                 }
                 let project = Project::new(name.clone(), settings);
@@ -1386,7 +1390,7 @@ impl Engine {
                 "Node.js `npx` is not available; install Node 22+ to render HyperFrames".into(),
             ));
         }
-        let dir = hyperframes::scaffold_composition(&active.dir, name, html);
+        let dir = hyperframes::scaffold_composition(&active.dir, name, html)?;
         // Placeholder asset; probe fills in when the render lands.
         let asset = Asset {
             id: Uuid::new_v4(),
@@ -2610,4 +2614,26 @@ fn timeline_json(project: &Project) -> Value {
             "selection": project.editor.selection,
         },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn create_project_rejects_zero_odd_or_oversized_dimensions() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut engine = Engine::new();
+        for (w, h) in [(0, 1080), (1920, 0), (8000, 1080), (1921, 1080)] {
+            let res = engine.execute(Command::CreateProject {
+                name: "bad".into(),
+                path: tmp.path().join(format!("p-{w}-{h}")),
+                width: Some(w),
+                height: Some(h),
+                fps_num: None,
+                fps_den: None,
+            });
+            assert!(res.is_err(), "expected {w}x{h} to be rejected");
+        }
+    }
 }

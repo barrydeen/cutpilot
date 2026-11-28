@@ -15,9 +15,9 @@ use base64::prelude::{Engine as _, BASE64_STANDARD};
 use cutpilot_core::{Command, Outcome};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -25,6 +25,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::os::unix::net::{UnixListener, UnixStream};
 
 const LOG_LIMIT: usize = 50;
+/// Maximum IPC request size (16 MiB) to prevent unbounded `read_line` OOM.
+const MAX_IPC_REQUEST_BYTES: u64 = 16 * 1024 * 1024;
+/// Maximum IPC response size (64 MiB, accommodates base64 preview images).
+const MAX_IPC_RESPONSE_BYTES: u64 = 64 * 1024 * 1024;
+/// Maximum concurrent IPC client handler threads.
+const MAX_IPC_CONCURRENT_CLIENTS: usize = 16;
 
 #[derive(Debug, Clone)]
 pub struct IpcLogEntry {
@@ -75,6 +81,59 @@ enum IpcResponse {
         code: String,
         error: String,
     },
+}
+
+#[cfg(unix)]
+fn read_bounded_line<R: Read>(reader: R, max_bytes: u64) -> Result<Option<String>, String> {
+    let mut limited = BufReader::new(reader.take(max_bytes.saturating_add(1)));
+    let mut buf = Vec::new();
+    let n = limited
+        .read_until(b'\n', &mut buf)
+        .map_err(|e| format!("IPC read error: {e}"))?;
+    if n == 0 {
+        return Ok(None);
+    }
+    if (buf.len() as u64) > max_bytes {
+        return Err(format!(
+            "IPC message exceeds maximum size ({max_bytes} bytes)"
+        ));
+    }
+    let s = String::from_utf8(buf).map_err(|_| "IPC message is not valid UTF-8".to_string())?;
+    Ok(Some(s))
+}
+
+#[cfg(unix)]
+fn prepare_socket_dir(parent: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let existed = match std::fs::symlink_metadata(parent) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(format!(
+                    "refusing to bind IPC socket inside symlink directory `{}`",
+                    parent.display()
+                ));
+            }
+            true
+        }
+        Err(_) => false,
+    };
+    if !existed {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("failed to create IPC socket directory: {e}"))?;
+    }
+    // Only enforce 0700 on directories CutPilot created or owns (e.g.
+    // `$XDG_RUNTIME_DIR/cutpilot`, `/tmp/cutpilot-$USER`) so custom
+    // `CUTPILOT_IPC_SOCKET` paths inside shared directories like `/tmp` or
+    // `$HOME` do not fail or mutate unrelated directory permissions.
+    let is_cutpilot_dir = parent
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with("cutpilot"));
+    if !existed || is_cutpilot_dir {
+        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("failed to set 0700 permissions on IPC directory: {e}"))?;
+    }
+    Ok(())
 }
 
 /// Resolve the IPC socket path (`CUTPILOT_IPC_SOCKET` overrides the default).
@@ -130,14 +189,31 @@ impl IpcServer {
 
         #[cfg(unix)]
         {
-            if let Some(parent) = socket_path.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            // Remove a stale socket from a previous crashed session.
-            if socket_path.exists() {
-                let _ = std::fs::remove_file(&socket_path);
-            }
-            match UnixListener::bind(&socket_path) {
+            use std::os::unix::fs::PermissionsExt;
+            let setup_res: Result<UnixListener, String> = (|| {
+                if let Some(parent) = socket_path.parent() {
+                    if !parent.as_os_str().is_empty() {
+                        prepare_socket_dir(parent)?;
+                    }
+                }
+                // Remove a stale socket from a previous crashed session, refusing symlinks.
+                if let Ok(meta) = std::fs::symlink_metadata(&socket_path) {
+                    if meta.file_type().is_symlink() {
+                        return Err(format!(
+                            "refusing to remove symlink at IPC socket path `{}`",
+                            socket_path.display()
+                        ));
+                    }
+                    let _ = std::fs::remove_file(&socket_path);
+                }
+                let listener = UnixListener::bind(&socket_path)
+                    .map_err(|e| format!("failed to bind IPC socket: {e}"))?;
+                std::fs::set_permissions(&socket_path, std::fs::Permissions::from_mode(0o600))
+                    .map_err(|e| format!("failed to set 0600 permissions on IPC socket: {e}"))?;
+                Ok(listener)
+            })();
+
+            match setup_res {
                 Ok(listener) => {
                     let _ = listener.set_nonblocking(true);
                     if let Ok(mut s) = stats.lock() {
@@ -152,7 +228,7 @@ impl IpcServer {
                 Err(e) => {
                     if let Ok(mut s) = stats.lock() {
                         s.listening = false;
-                        s.last_error = Some(format!("failed to bind IPC socket: {e}"));
+                        s.last_error = Some(e);
                     }
                 }
             }
@@ -182,6 +258,16 @@ impl Drop for IpcServer {
 }
 
 #[cfg(unix)]
+struct ActiveClientGuard(Arc<AtomicUsize>);
+
+#[cfg(unix)]
+impl Drop for ActiveClientGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+#[cfg(unix)]
 fn accept_loop(
     listener: UnixListener,
     engine: Arc<Mutex<Engine>>,
@@ -189,13 +275,26 @@ fn accept_loop(
     shutdown: Arc<AtomicBool>,
     on_event: Option<Arc<dyn Fn() + Send + Sync>>,
 ) {
+    let active_clients = Arc::new(AtomicUsize::new(0));
     while !shutdown.load(Ordering::Relaxed) {
         match listener.accept() {
-            Ok((stream, _)) => {
+            Ok((mut stream, _)) => {
+                let prev = active_clients.fetch_add(1, Ordering::Relaxed);
+                if prev >= MAX_IPC_CONCURRENT_CLIENTS {
+                    active_clients.fetch_sub(1, Ordering::Relaxed);
+                    let resp = IpcResponse::Err {
+                        code: "busy".into(),
+                        error: "too many concurrent IPC connections".into(),
+                    };
+                    write_response(&mut stream, &resp);
+                    continue;
+                }
+                let guard = ActiveClientGuard(active_clients.clone());
                 let eng = engine.clone();
                 let st = stats.clone();
                 let cb = on_event.clone();
                 std::thread::spawn(move || {
+                    let _guard = guard;
                     handle_client(stream, eng, st, cb);
                 });
             }
@@ -220,14 +319,22 @@ fn handle_client(
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
 
-    let mut reader = BufReader::new(match stream.try_clone() {
+    let read_stream = match stream.try_clone() {
         Ok(s) => s,
         Err(_) => return,
-    });
-    let mut line = String::new();
-    if reader.read_line(&mut line).unwrap_or(0) == 0 {
-        return;
-    }
+    };
+    let line = match read_bounded_line(read_stream, MAX_IPC_REQUEST_BYTES) {
+        Ok(Some(l)) => l,
+        Ok(None) => return,
+        Err(e) => {
+            let resp = IpcResponse::Err {
+                code: "validation".into(),
+                error: e,
+            };
+            write_response(&mut stream, &resp);
+            return;
+        }
+    };
 
     let req: IpcRequest = match serde_json::from_str(line.trim()) {
         Ok(r) => r,
@@ -356,13 +463,19 @@ pub fn try_remote_execute_at(
             return None;
         }
 
-        let mut reader = BufReader::new(stream);
-        let mut line = String::new();
-        if reader.read_line(&mut line).unwrap_or(0) == 0 {
-            return Some(Err(EngineError::Validation(
-                "live CutPilot UI closed the IPC connection unexpectedly".into(),
-            )));
-        }
+        let line = match read_bounded_line(stream, MAX_IPC_RESPONSE_BYTES) {
+            Ok(Some(l)) => l,
+            Ok(None) => {
+                return Some(Err(EngineError::Validation(
+                    "live CutPilot UI closed the IPC connection unexpectedly".into(),
+                )));
+            }
+            Err(e) => {
+                return Some(Err(EngineError::Validation(format!(
+                    "failed to read IPC response from CutPilot UI: {e}"
+                ))));
+            }
+        };
 
         let resp: IpcResponse = match serde_json::from_str(line.trim()) {
             Ok(r) => r,
@@ -431,5 +544,48 @@ mod tests {
 
         drop(server);
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ipc_permissions_protect_owned_dir_and_preserve_custom_shared_dir() {
+        use std::os::unix::fs::PermissionsExt;
+
+        // 1. CutPilot-owned directory gets 0700 and socket gets 0600.
+        let owned = std::env::temp_dir().join(format!("cutpilot-ipc-sec-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&owned).unwrap();
+        let sock = owned.join("live.sock");
+        let engine = Arc::new(Mutex::new(Engine::new()));
+        let server = IpcServer::start_at(sock.clone(), engine.clone(), None);
+
+        let dir_mode = std::fs::metadata(&owned).unwrap().permissions().mode() & 0o777;
+        let sock_mode = std::fs::metadata(&sock).unwrap().permissions().mode() & 0o777;
+        assert_eq!(dir_mode, 0o700);
+        assert_eq!(sock_mode, 0o600);
+        drop(server);
+        let _ = std::fs::remove_dir_all(&owned);
+
+        // 2. Pre-existing non-CutPilot directory keeps its mode while socket is 0600.
+        let shared =
+            std::env::temp_dir().join(format!("custom-shared-dir-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&shared).unwrap();
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let shared_sock = shared.join("custom.sock");
+        let server2 = IpcServer::start_at(shared_sock.clone(), engine, None);
+
+        let shared_dir_mode = std::fs::metadata(&shared).unwrap().permissions().mode() & 0o777;
+        let shared_sock_mode = std::fs::metadata(&shared_sock)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(shared_dir_mode, 0o755);
+        assert_eq!(shared_sock_mode, 0o600);
+        drop(server2);
+        let _ = std::fs::remove_dir_all(&shared);
+
+        // 3. Bounded line reader rejects oversized payloads.
+        let oversized = [b'a'; 128];
+        assert!(read_bounded_line(&oversized[..], 64).is_err());
     }
 }

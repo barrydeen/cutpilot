@@ -35,11 +35,23 @@ pub fn slug(name: &str) -> String {
 }
 
 /// Write a composition into its managed directory. Returns the directory.
-pub fn scaffold_composition(project_dir: &Path, name: &str, html: &str) -> PathBuf {
+pub fn scaffold_composition(
+    project_dir: &Path,
+    name: &str,
+    html: &str,
+) -> Result<PathBuf, MediaError> {
     let dir = compositions_dir(project_dir).join(slug(name));
-    std::fs::create_dir_all(&dir).expect("project directory must be writable");
-    std::fs::write(dir.join("index.html"), html).expect("write index.html");
-    dir
+    std::fs::create_dir_all(&dir)?;
+    let index = dir.join("index.html");
+    if let Ok(meta) = std::fs::symlink_metadata(&index) {
+        if meta.file_type().is_symlink() {
+            return Err(MediaError::BadData(
+                "refusing to write HyperFrames index.html through a symlink".into(),
+            ));
+        }
+    }
+    std::fs::write(&index, html)?;
+    Ok(dir)
 }
 
 /// Output file for a composition render.
@@ -123,7 +135,7 @@ mod tests {
     #[test]
     fn scaffold_writes_index() {
         let tmp = std::env::temp_dir().join(format!("op-hf-{}", uuid::Uuid::new_v4()));
-        let dir = scaffold_composition(&tmp, "Intro Screen", "<div>hi</div>");
+        let dir = scaffold_composition(&tmp, "Intro Screen", "<div>hi</div>").unwrap();
         let html = std::fs::read_to_string(dir.join("index.html")).unwrap();
         assert_eq!(html, "<div>hi</div>");
         let _ = std::fs::remove_dir_all(&tmp);
