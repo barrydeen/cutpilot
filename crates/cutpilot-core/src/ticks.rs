@@ -64,7 +64,10 @@ mod tests {
         let frame24 = ntsc24.frame_duration_ticks();
         assert_eq!(frame24 * 24_000, TICKS_PER_SEC * 1_001);
         // integer fps
-        assert_eq!(crate::model::Fps::from_int(30).frame_duration_ticks(), 120_000);
+        assert_eq!(
+            crate::model::Fps::from_int(30).frame_duration_ticks(),
+            120_000
+        );
     }
 
     #[test]

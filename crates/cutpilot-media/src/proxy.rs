@@ -137,8 +137,20 @@ pub fn build_proxy_args(
     if use_nvenc {
         args.extend(
             [
-                "-c:v", "h264_nvenc", "-preset", "p1", "-tune", "ull", "-rc", "vbr", "-cq", "26",
-                "-g", "15", "-bf", "0",
+                "-c:v",
+                "h264_nvenc",
+                "-preset",
+                "p1",
+                "-tune",
+                "ull",
+                "-rc",
+                "vbr",
+                "-cq",
+                "26",
+                "-g",
+                "15",
+                "-bf",
+                "0",
             ]
             .map(String::from),
         );

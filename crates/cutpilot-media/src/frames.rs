@@ -55,7 +55,11 @@ pub fn extract_frame_fast(
             h = out_h
         )
     } else {
-        format!("scale={w}:{h}:flags=fast_bilinear,setsar=1", w = out_w, h = out_h)
+        format!(
+            "scale={w}:{h}:flags=fast_bilinear,setsar=1",
+            w = out_w,
+            h = out_h
+        )
     };
     let hw = use_hwaccel && crate::gpu::capabilities().nvdec;
     if hw {
@@ -139,7 +143,9 @@ pub fn build_clip_preview_vf(
         ));
         if clip.rotation_deg.abs() > 0.01 {
             let rad = (clip.rotation_deg as f64).to_radians();
-            chain.push_str(&format!(",format=rgba,rotate={rad:.6}:fillcolor=0x00000000"));
+            chain.push_str(&format!(
+                ",format=rgba,rotate={rad:.6}:fillcolor=0x00000000"
+            ));
         }
     }
     if let Some(motion) = &clip.motion {
@@ -437,9 +443,7 @@ impl AudioStreamDecoder {
                 cmd.arg("-t").arg(fmt_secs(dur));
             }
         }
-        cmd.arg("-i")
-            .arg(path)
-            .args(["-vn", "-sn", "-dn"]);
+        cmd.arg("-i").arg(path).args(["-vn", "-sn", "-dn"]);
         let mut af_parts = Vec::new();
         let atempo = crate::export::atempo_chain(speed);
         if !atempo.is_empty() {
@@ -530,13 +534,7 @@ pub fn encode_jpeg(frame: &RgbaFrame) -> Result<Vec<u8>, MediaError> {
 
 /// Alpha-composite `over` onto `base` at integer offset `(x, y)` with a
 /// global opacity multiplier. In place, no allocation.
-pub fn paste_rgba(
-    base: &mut RgbaFrame,
-    over: &RgbaFrame,
-    x: i64,
-    y: i64,
-    opacity: f32,
-) {
+pub fn paste_rgba(base: &mut RgbaFrame, over: &RgbaFrame, x: i64, y: i64, opacity: f32) {
     let opacity = opacity.clamp(0.0, 1.0);
     let bw = base.width as i64;
     let bh = base.height as i64;

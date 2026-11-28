@@ -8,11 +8,11 @@
 //!
 //! All heavy work runs off the UI thread and never acquires the Engine lock.
 
-use eframe::egui;
 use cutpilot_core::{Asset, AssetKind, Project};
 use cutpilot_media::frames::{self, RgbaFrame};
 use cutpilot_media::proxy;
 use cutpilot_media::waveform::{self, Peak};
+use eframe::egui;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -272,7 +272,12 @@ impl MediaCache {
 
     /// Inspect the current project and kick off background proxy/waveform/thumb/filmstrip
     /// jobs for any newly imported assets.
-    pub fn sync_project(&mut self, project: &Project, project_dir: Option<&Path>, ctx: &egui::Context) {
+    pub fn sync_project(
+        &mut self,
+        project: &Project,
+        project_dir: Option<&Path>,
+        ctx: &egui::Context,
+    ) {
         let dir_buf = project_dir.map(Path::to_path_buf);
         if self.project_dir != dir_buf {
             self.reset(dir_buf);
@@ -462,9 +467,12 @@ impl MediaCache {
                     } else {
                         &src
                     };
-                    if let Ok(frame) =
-                        frames::extract_filmstrip_frame(decode_path, times[slot_idx], tile_w, tile_h)
-                    {
+                    if let Ok(frame) = frames::extract_filmstrip_frame(
+                        decode_path,
+                        times[slot_idx],
+                        tile_w,
+                        tile_h,
+                    ) {
                         slots[slot_idx] = Some(frame.bytes);
                     }
                     // Emit early preview once first coarse pass finishes.
@@ -545,7 +553,8 @@ impl MediaCache {
             // Keep queue bounded to latest viewport requests so rapid zooming stays crisp.
             while q.pending.len() + to_push.len() > 48 {
                 if let Some((dropped, _)) = q.pending.pop_front() {
-                    self.tile_inflight.remove(&(dropped.asset_id, dropped.bucket_ms));
+                    self.tile_inflight
+                        .remove(&(dropped.asset_id, dropped.bucket_ms));
                 } else {
                     break;
                 }
@@ -781,7 +790,8 @@ fn build_filmstrip_atlas(
         for y in 0..th {
             let src_off = y * tw * 4;
             let dst_off = ((dst_y + y) * atlas_w + dst_x) * 4;
-            rgba[dst_off..dst_off + tw * 4].copy_from_slice(&frame_bytes[src_off..src_off + tw * 4]);
+            rgba[dst_off..dst_off + tw * 4]
+                .copy_from_slice(&frame_bytes[src_off..src_off + tw * 4]);
         }
     }
 

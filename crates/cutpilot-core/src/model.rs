@@ -274,7 +274,11 @@ impl ClipMotion {
         let scale = self.start_scale + (self.end_scale - self.start_scale) * p;
         let pan_x = self.start_pan_x + (self.end_pan_x - self.start_pan_x) * p;
         let pan_y = self.start_pan_y + (self.end_pan_y - self.start_pan_y) * p;
-        (scale.max(1.0), pan_x.clamp(-1.0, 1.0), pan_y.clamp(-1.0, 1.0))
+        (
+            scale.max(1.0),
+            pan_x.clamp(-1.0, 1.0),
+            pan_y.clamp(-1.0, 1.0),
+        )
     }
 
     pub fn preset(name: &str) -> Result<Option<Self>, String> {
@@ -347,10 +351,7 @@ pub struct CropRect {
 
 impl CropRect {
     pub fn is_empty(&self) -> bool {
-        self.left <= 0.0001
-            && self.right <= 0.0001
-            && self.top <= 0.0001
-            && self.bottom <= 0.0001
+        self.left <= 0.0001 && self.right <= 0.0001 && self.top <= 0.0001 && self.bottom <= 0.0001
     }
 }
 
@@ -486,7 +487,9 @@ impl Clip {
         if (s - 1.0).abs() <= 1e-4 {
             self.source_duration()
         } else {
-            ((self.source_duration() as f64) / (s as f64)).round().max(1.0) as Ticks
+            ((self.source_duration() as f64) / (s as f64))
+                .round()
+                .max(1.0) as Ticks
         }
     }
 
@@ -756,9 +759,9 @@ impl Project {
 
     /// Base-track clips under the playhead / at a tick.
     pub fn clip_at(&self, track_id: &Uuid, ticks: Ticks) -> Option<&Clip> {
-        self.clips
-            .iter()
-            .find(|c| &c.track_id == track_id && c.timeline_start <= ticks && ticks < c.timeline_end())
+        self.clips.iter().find(|c| {
+            &c.track_id == track_id && c.timeline_start <= ticks && ticks < c.timeline_end()
+        })
     }
 
     /// Video clips from all visible video tracks at `ticks`, bottom to top.

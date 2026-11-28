@@ -205,7 +205,13 @@ impl RecorderPanelState {
             {
                 action = RecorderUiAction::StopAndInsert;
             }
-            draw_vu_meter(ui, egui::vec2(72.0, 14.0), live.peak, live.rms, live.clipping);
+            draw_vu_meter(
+                ui,
+                egui::vec2(72.0, 14.0),
+                live.peak,
+                live.rms,
+                live.clipping,
+            );
             if ui
                 .button(
                     egui::RichText::new("✕")
@@ -619,13 +625,7 @@ fn level_coaching(live: &LiveRecordingSnapshot) -> (String, egui::Color32) {
 }
 
 /// Draw a horizontal segmented VU level meter (green sweet spot -> gold -> red).
-pub fn draw_vu_meter(
-    ui: &mut egui::Ui,
-    size: egui::Vec2,
-    peak: f32,
-    rms: f32,
-    clipping: bool,
-) {
+pub fn draw_vu_meter(ui: &mut egui::Ui, size: egui::Vec2, peak: f32, rms: f32, clipping: bool) {
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 3.0, egui::Color32::from_rgb(18, 21, 27));
@@ -700,7 +700,10 @@ fn draw_live_waveform(ui: &mut egui::Ui, size: egui::Vec2, peaks: &[f32], record
             egui::pos2(rect.left() + 4.0, mid_y),
             egui::pos2(rect.right() - 4.0, mid_y),
         ],
-        egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 24)),
+        egui::Stroke::new(
+            1.0,
+            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 24),
+        ),
     );
 
     if peaks.is_empty() {

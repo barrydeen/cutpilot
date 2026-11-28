@@ -16,27 +16,23 @@ use crate::ticks::Ticks;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-
 fn invalid(msg: impl Into<String>) -> CoreError {
     CoreError::Validation(msg.into())
 }
 
 fn require_track<'a>(project: &'a Project, id: &Uuid) -> Result<&'a Track, CoreError> {
-    project.track(id).ok_or_else(|| {
-        CoreError::InvalidId(format!("unknown track {id}"))
-    })
+    project
+        .track(id)
+        .ok_or_else(|| CoreError::InvalidId(format!("unknown track {id}")))
 }
 
 fn require_clip<'a>(project: &'a Project, id: &Uuid) -> Result<&'a Clip, CoreError> {
-    project.clip(id).ok_or_else(|| {
-        CoreError::InvalidId(format!("unknown clip {id}"))
-    })
+    project
+        .clip(id)
+        .ok_or_else(|| CoreError::InvalidId(format!("unknown clip {id}")))
 }
 
-fn require_clip_mut<'a>(
-    project: &'a mut Project,
-    id: &Uuid,
-) -> Result<&'a mut Clip, CoreError> {
+fn require_clip_mut<'a>(project: &'a mut Project, id: &Uuid) -> Result<&'a mut Clip, CoreError> {
     project
         .clips
         .iter_mut()
@@ -123,9 +119,7 @@ fn asset_fits_track(project: &Project, asset_id: &Uuid, track: &Track) -> Result
     match track.kind {
         TrackKind::Video => match asset.kind {
             AssetKind::Video | AssetKind::Image => Ok(()),
-            AssetKind::Audio => Err(invalid(
-                "audio-only assets belong on an audio track",
-            )),
+            AssetKind::Audio => Err(invalid("audio-only assets belong on an audio track")),
         },
         TrackKind::Audio => match asset.kind {
             AssetKind::Audio => Ok(()),
@@ -229,17 +223,16 @@ pub fn apply_edit(project: &mut Project, cmd: &Command) -> Result<Value, CoreErr
                 project.settings.height = h;
             }
             if let (Some(n), Some(d)) = (fps_num, fps_den) {
-                let fps = crate::commands::fps_from_parts(*n, *d)
-                    .map_err(CoreError::Validation)?;
+                let fps = crate::commands::fps_from_parts(*n, *d).map_err(CoreError::Validation)?;
                 project.settings.fps = fps;
             } else if fps_num.is_some() || fps_den.is_some() {
-                return Err(invalid(
-                    "updating fps requires both fps_num and fps_den",
-                ));
+                return Err(invalid("updating fps requires both fps_num and fps_den"));
             }
-            Ok(json!({"name": project.name, "width": project.settings.width,
+            Ok(
+                json!({"name": project.name, "width": project.settings.width,
                       "height": project.settings.height,
-                      "fps": project.settings.fps.display()}))
+                      "fps": project.settings.fps.display()}),
+            )
         }
 
         // ----- tracks -----
@@ -251,7 +244,11 @@ pub fn apply_edit(project: &mut Project, cmd: &Command) -> Result<Value, CoreErr
                 .filter(|t| t.kind == track_kind)
                 .count();
             let name = name.clone().unwrap_or_else(|| {
-                let prefix = if track_kind == TrackKind::Video { "V" } else { "A" };
+                let prefix = if track_kind == TrackKind::Video {
+                    "V"
+                } else {
+                    "A"
+                };
                 format!("{prefix}{}", count + 1)
             });
             let track = Track {
@@ -276,9 +273,9 @@ pub fn apply_edit(project: &mut Project, cmd: &Command) -> Result<Value, CoreErr
             volume,
         } => {
             ensure_unlocked(project, track_id)?;
-            let track = project.track_mut(track_id).ok_or_else(|| {
-                CoreError::InvalidId(format!("unknown track {track_id}"))
-            })?;
+            let track = project
+                .track_mut(track_id)
+                .ok_or_else(|| CoreError::InvalidId(format!("unknown track {track_id}")))?;
             if let Some(n) = name {
                 if n.trim().is_empty() {
                     return Err(invalid("track name cannot be empty"));
@@ -321,9 +318,7 @@ pub fn apply_edit(project: &mut Project, cmd: &Command) -> Result<Value, CoreErr
             ensure_unlocked(project, track_id)?;
             let has_clips = project.clips.iter().any(|c| &c.track_id == track_id);
             if has_clips {
-                return Err(invalid(
-                    "track still has clips; remove them first",
-                ));
+                return Err(invalid("track still has clips; remove them first"));
             }
             let before = project.tracks.len();
             project.tracks.retain(|t| &t.id != track_id);
@@ -402,9 +397,7 @@ pub fn apply_edit(project: &mut Project, cmd: &Command) -> Result<Value, CoreErr
                 let partners: Vec<(Uuid, Uuid, Ticks, Ticks)> = project
                     .clips
                     .iter()
-                    .filter(|other| {
-                        other.link_group == Some(group) && &other.id != clip_id
-                    })
+                    .filter(|other| other.link_group == Some(group) && &other.id != clip_id)
                     .map(|other| {
                         (
                             other.id,
@@ -416,13 +409,7 @@ pub fn apply_edit(project: &mut Project, cmd: &Command) -> Result<Value, CoreErr
                     .collect();
                 for (id, track, start, duration) in partners {
                     let new_start = (start + delta).max(0);
-                    check_overlap(
-                        project,
-                        &track,
-                        new_start,
-                        new_start + duration,
-                        Some(&id),
-                    )?;
+                    check_overlap(project, &track, new_start, new_start + duration, Some(&id))?;
                 }
                 for other in project.clips.iter_mut() {
                     if other.link_group == Some(group) && &other.id != clip_id {
@@ -435,8 +422,10 @@ pub fn apply_edit(project: &mut Project, cmd: &Command) -> Result<Value, CoreErr
             if let Some(t) = track_id {
                 clip.track_id = *t;
             }
-            Ok(json!({"clip_id": clip_id, "timeline_start": *timeline_start,
-                      "moved_group": group.is_some()}))
+            Ok(
+                json!({"clip_id": clip_id, "timeline_start": *timeline_start,
+                      "moved_group": group.is_some()}),
+            )
         }
         Command::TrimClip {
             clip_id,
@@ -453,10 +442,9 @@ pub fn apply_edit(project: &mut Project, cmd: &Command) -> Result<Value, CoreErr
             if new_start < 0 {
                 return Err(CoreError::InvalidTime("timeline_start must be >= 0".into()));
             }
-            let new_tl_dur =
-                (((new_out - new_in) as f64) / existing.effective_speed() as f64)
-                    .round()
-                    .max(1.0) as Ticks;
+            let new_tl_dur = (((new_out - new_in) as f64) / existing.effective_speed() as f64)
+                .round()
+                .max(1.0) as Ticks;
             check_overlap(
                 project,
                 &existing.track_id,
@@ -488,10 +476,9 @@ pub fn apply_edit(project: &mut Project, cmd: &Command) -> Result<Value, CoreErr
                         ));
                     }
                     validate_clip_times(project, &partner.asset_id, p_in, p_out)?;
-                    let p_tl_dur =
-                        (((p_out - p_in) as f64) / partner.effective_speed() as f64)
-                            .round()
-                            .max(1.0) as Ticks;
+                    let p_tl_dur = (((p_out - p_in) as f64) / partner.effective_speed() as f64)
+                        .round()
+                        .max(1.0) as Ticks;
                     check_overlap(
                         project,
                         &partner.track_id,
@@ -537,7 +524,14 @@ pub fn apply_edit(project: &mut Project, cmd: &Command) -> Result<Value, CoreErr
                 (None, None)
             };
             let mut created: Vec<Value> = Vec::new();
-            split_one(project, &existing, *at, left_group, right_group, &mut created)?;
+            split_one(
+                project,
+                &existing,
+                *at,
+                left_group,
+                right_group,
+                &mut created,
+            )?;
             if let Some(group) = group {
                 let partners: Vec<Clip> = project
                     .clips
@@ -548,7 +542,14 @@ pub fn apply_edit(project: &mut Project, cmd: &Command) -> Result<Value, CoreErr
                 for partner in partners {
                     if partner.timeline_start < *at && *at < partner.timeline_end() {
                         ensure_unlocked(project, &partner.track_id)?;
-                        split_one(project, &partner, *at, left_group, right_group, &mut created)?;
+                        split_one(
+                            project,
+                            &partner,
+                            *at,
+                            left_group,
+                            right_group,
+                            &mut created,
+                        )?;
                     }
                 }
             }
@@ -575,6 +576,29 @@ pub fn apply_edit(project: &mut Project, cmd: &Command) -> Result<Value, CoreErr
                 "clip_id": clip_id,
                 "removed": true,
                 "removed_count": to_remove.len(),
+            }))
+        }
+        Command::RemoveAsset { asset_id } => {
+            if project.clips.iter().any(|c| &c.asset_id == asset_id) {
+                return Err(invalid(
+                    "asset is used by timeline clips; remove those clips first",
+                ));
+            }
+            let before = project.assets.len();
+            project.assets.retain(|a| &a.id != asset_id);
+            if project.assets.len() == before {
+                return Err(invalid(format!("unknown asset {asset_id}")));
+            }
+            let transcripts_before = project.transcripts.len();
+            project.transcripts.retain(|t| &t.asset_id != asset_id);
+            project
+                .editor
+                .selection
+                .retain(|s| !matches!(s, Selection::Asset(id) if id == asset_id));
+            Ok(json!({
+                "asset_id": asset_id,
+                "removed": true,
+                "transcripts_removed": transcripts_before - project.transcripts.len(),
             }))
         }
         Command::UpdateClip {
@@ -922,9 +946,7 @@ pub fn apply_edit(project: &mut Project, cmd: &Command) -> Result<Value, CoreErr
             let before = project.markers.len();
             project.markers.retain(|m| &m.id != marker_id);
             if project.markers.len() == before {
-                return Err(CoreError::InvalidId(format!(
-                    "unknown marker {marker_id}"
-                )));
+                return Err(CoreError::InvalidId(format!("unknown marker {marker_id}")));
             }
             Ok(json!({"removed": true}))
         }
@@ -974,13 +996,8 @@ pub fn apply_edit(project: &mut Project, cmd: &Command) -> Result<Value, CoreErr
             let mut link_remap: std::collections::HashMap<(Uuid, bool), Uuid> =
                 std::collections::HashMap::new();
             for track_id in &targets {
-                let (removed, shifted) = remove_range_on_track(
-                    project,
-                    track_id,
-                    &range,
-                    ripple,
-                    &mut link_remap,
-                );
+                let (removed, shifted) =
+                    remove_range_on_track(project, track_id, &range, ripple, &mut link_remap);
                 removed_clips += removed;
                 shifted_clips += shifted;
             }
@@ -1192,9 +1209,7 @@ pub fn apply_edit(project: &mut Project, cmd: &Command) -> Result<Value, CoreErr
         Command::TranscriptToCaptions { asset_id, replace } => {
             if let Some(aid) = asset_id {
                 if project.transcript(aid).is_none() {
-                    return Err(invalid(format!(
-                        "asset {aid} has not been transcribed yet"
-                    )));
+                    return Err(invalid(format!("asset {aid} has not been transcribed yet")));
                 }
             } else if project.transcripts.is_empty() {
                 return Err(invalid("no transcripts exist in this project yet"));
@@ -1265,12 +1280,8 @@ pub fn apply_editor_state(project: &mut Project, cmd: &Command) -> Result<Value,
             for sel in selection {
                 let valid = match sel {
                     Selection::Clip(id) => project.clip(id).is_some(),
-                    Selection::Caption(id) => {
-                        project.captions.iter().any(|c| &c.id == id)
-                    }
-                    Selection::Transition(id) => {
-                        project.transitions.iter().any(|t| &t.id == id)
-                    }
+                    Selection::Caption(id) => project.captions.iter().any(|c| &c.id == id),
+                    Selection::Transition(id) => project.transitions.iter().any(|t| &t.id == id),
                     Selection::Asset(id) => project.asset(id).is_some(),
                     Selection::Track(id) => project.track(id).is_some(),
                 };
@@ -1282,9 +1293,7 @@ pub fn apply_editor_state(project: &mut Project, cmd: &Command) -> Result<Value,
             let count = project.editor.selection.len();
             Ok(json!({"selection_count": count}))
         }
-        Command::SetZoom {
-            pixels_per_second,
-        } => {
+        Command::SetZoom { pixels_per_second } => {
             if !pixels_per_second.is_finite() || !(0.0001..=10_000.0).contains(pixels_per_second) {
                 return Err(invalid(
                     "zoom must be between 0.0001 and 10000 pixels per second",
@@ -1373,7 +1382,9 @@ fn validate_motion(m: &ClipMotion) -> Result<(), CoreError> {
         ("end_pan_y", m.end_pan_y),
     ] {
         if !v.is_finite() || !(-1.0..=1.0).contains(&v) {
-            return Err(invalid(format!("motion.{name} must be between -1.0 and 1.0")));
+            return Err(invalid(format!(
+                "motion.{name} must be between -1.0 and 1.0"
+            )));
         }
     }
     Ok(())
@@ -1538,7 +1549,7 @@ fn remove_range_on_track(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Asset, MediaProbe, ProjectSettings};
+    use crate::model::{Asset, MediaProbe, ProjectSettings, Transcript, TranscriptSegment};
 
     fn video_asset(name: &str, duration_secs: f64) -> Asset {
         Asset {
@@ -1569,8 +1580,22 @@ mod tests {
         let v1 = p.tracks[0].id;
         let a1 = p.tracks[1].id;
         let group = Uuid::new_v4();
-        p.clips.push(new_clip(asset_id, v1, 0, 0, crate::ticks::ticks_from_secs(10.0), Some(group)));
-        let a_clip = new_clip(asset_id, a1, 0, 0, crate::ticks::ticks_from_secs(10.0), Some(group));
+        p.clips.push(new_clip(
+            asset_id,
+            v1,
+            0,
+            0,
+            crate::ticks::ticks_from_secs(10.0),
+            Some(group),
+        ));
+        let a_clip = new_clip(
+            asset_id,
+            a1,
+            0,
+            0,
+            crate::ticks::ticks_from_secs(10.0),
+            Some(group),
+        );
         let a_clip_id = a_clip.id;
         p.clips.push(a_clip);
         let video_clip_id = p.clips[0].id;
@@ -1578,17 +1603,37 @@ mod tests {
     }
 
     #[test]
+    fn remove_asset_rejects_in_use_and_cascades_transcript() {
+        let (mut p, asset_id, vid, _aud) = project_with_clip();
+        p.transcripts.push(Transcript {
+            asset_id,
+            model: "base.en".into(),
+            language: "en".into(),
+            segments: vec![TranscriptSegment {
+                start: 0,
+                end: crate::ticks::ticks_from_secs(1.0),
+                text: "hi".into(),
+            }],
+        });
+
+        let err = apply_edit(&mut p, &Command::RemoveAsset { asset_id }).unwrap_err();
+        assert!(err.to_string().contains("used by timeline clips"));
+
+        // Removing the video clip also removes its linked audio partner.
+        apply_edit(&mut p, &Command::RemoveClip { clip_id: vid }).unwrap();
+        assert!(p.clips.is_empty());
+
+        let data = apply_edit(&mut p, &Command::RemoveAsset { asset_id }).unwrap();
+        assert!(p.assets.is_empty());
+        assert!(p.transcripts.is_empty());
+        assert_eq!(data["transcripts_removed"], 1);
+    }
+
+    #[test]
     fn split_cuts_linked_partner() {
         let (mut p, _asset, vid, aud) = project_with_clip();
         let at = crate::ticks::ticks_from_secs(4.0);
-        apply_edit(
-            &mut p,
-            &Command::SplitClip {
-                clip_id: vid,
-                at,
-            },
-        )
-        .unwrap();
+        apply_edit(&mut p, &Command::SplitClip { clip_id: vid, at }).unwrap();
         // 1 original video clip -> 2, partner audio also split -> 4 total.
         assert_eq!(p.clips.len(), 4);
         let video_count = p

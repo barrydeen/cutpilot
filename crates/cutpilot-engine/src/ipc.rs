@@ -245,7 +245,9 @@ fn handle_client(
     let result = {
         match engine.lock() {
             Ok(mut guard) => guard.execute_checked(req.cmd, req.expected_revision),
-            Err(e) => Err(EngineError::Validation(format!("engine lock poisoned: {e}"))),
+            Err(e) => Err(EngineError::Validation(format!(
+                "engine lock poisoned: {e}"
+            ))),
         }
     };
 
@@ -282,7 +284,13 @@ fn handle_client(
     }
 }
 
-fn record_log(stats: &Arc<Mutex<IpcStats>>, unix_secs: u64, kind: String, ok: bool, message: String) {
+fn record_log(
+    stats: &Arc<Mutex<IpcStats>>,
+    unix_secs: u64,
+    kind: String,
+    ok: bool,
+    message: String,
+) {
     if let Ok(mut s) = stats.lock() {
         s.total_calls += 1;
         s.last_call_unix_secs = Some(unix_secs);

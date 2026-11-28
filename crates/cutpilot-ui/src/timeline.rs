@@ -12,10 +12,10 @@
 //! and executed through `Engine::execute` (no UI-only state).
 
 use crate::media_cache::{FilmstripTileRequest, FilmstripView};
-use eframe::egui;
 use cutpilot_core::{AssetKind, Clip, Project, Selection, Ticks, TrackKind, TICKS_PER_SEC};
 use cutpilot_engine::LiveRecordingSnapshot;
 use cutpilot_media::waveform::Peak;
+use eframe::egui;
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -169,14 +169,16 @@ pub fn compute_layout(
     available_width: f32,
     live_recording: Option<&LiveRecordingSnapshot>,
 ) -> TimelineLayout {
-    let zoom = project.editor.zoom_pixels_per_second.clamp(MIN_ZOOM, MAX_ZOOM);
+    let zoom = project
+        .editor
+        .zoom_pixels_per_second
+        .clamp(MIN_ZOOM, MAX_ZOOM);
     let rec_end = live_recording
         .filter(|r| r.recording)
         .map(|r| r.insert_at_ticks + r.elapsed_ticks + TICKS_PER_SEC * 2)
         .unwrap_or(0);
-    let duration_secs = cutpilot_core::secs_from_ticks(
-        project.timeline_end().max(rec_end).max(TICKS_PER_SEC * 5),
-    );
+    let duration_secs =
+        cutpilot_core::secs_from_ticks(project.timeline_end().max(rec_end).max(TICKS_PER_SEC * 5));
     let content_width = (duration_secs * zoom as f64) as f32 + 64.0;
     let content_width = content_width.max((available_width - HEADER_WIDTH - 16.0).max(200.0));
     let mut track_y = HashMap::new();
@@ -1859,25 +1861,46 @@ fn draw_drag_ghost(
     let (clip_id, ghost_start, ghost_end, track_id) = match mode {
         DragMode::Scrub | DragMode::AdjustVolume { .. } => return,
         DragMode::MoveClip { clip_id, .. } => {
-            let Some(c) = project.clip(&clip_id) else { return };
+            let Some(c) = project.clip(&clip_id) else {
+                return;
+            };
             let tid = state.drag_target_track.unwrap_or(c.track_id);
-            (clip_id, cur_t.max(0), cur_t.max(0) + c.timeline_duration(), tid)
+            (
+                clip_id,
+                cur_t.max(0),
+                cur_t.max(0) + c.timeline_duration(),
+                tid,
+            )
         }
         DragMode::TrimLeft { clip_id } => {
-            let Some(c) = project.clip(&clip_id) else { return };
+            let Some(c) = project.clip(&clip_id) else {
+                return;
+            };
             let min_s = (c.timeline_start - c.source_in).max(0);
             let max_s = c.timeline_end() - frame;
-            (clip_id, cur_t.clamp(min_s, max_s), c.timeline_end(), c.track_id)
+            (
+                clip_id,
+                cur_t.clamp(min_s, max_s),
+                c.timeline_end(),
+                c.track_id,
+            )
         }
         DragMode::TrimRight { clip_id } => {
-            let Some(c) = project.clip(&clip_id) else { return };
+            let Some(c) = project.clip(&clip_id) else {
+                return;
+            };
             let asset_max = project
                 .asset(&c.asset_id)
                 .map(|a| a.editable_duration())
                 .unwrap_or(c.source_out);
             let min_e = c.timeline_start + frame;
             let max_e = c.timeline_start + (asset_max - c.source_in);
-            (clip_id, c.timeline_start, cur_t.clamp(min_e, max_e), c.track_id)
+            (
+                clip_id,
+                c.timeline_start,
+                cur_t.clamp(min_e, max_e),
+                c.track_id,
+            )
         }
     };
     let _ = clip_id;
@@ -1888,7 +1911,10 @@ fn draw_drag_ghost(
     let gx1 = (rect.left() + tick_to_x(ghost_end)).max(gx0 + 4.0);
     let g_rect = egui::Rect::from_min_max(
         egui::pos2(gx0, rect.top() + layout.tracks_top_offset + y + 2.0),
-        egui::pos2(gx1, rect.top() + layout.tracks_top_offset + y + TRACK_HEIGHT - 2.0),
+        egui::pos2(
+            gx1,
+            rect.top() + layout.tracks_top_offset + y + TRACK_HEIGHT - 2.0,
+        ),
     );
     painter.rect_filled(
         g_rect,
@@ -1956,8 +1982,12 @@ fn draw_clip_filmstrip(
     let tile_w_u = (tile_w_f.round() as u32).clamp(28, 96) & !1;
     let tile_h_u = (tile_h_f.round() as u32).clamp(24, 64) & !1;
 
-    let first_k = (((vis.left() - clip_rect.left()) / tile_w_f).floor().max(0.0)) as usize;
-    let last_k = (((vis.right() - clip_rect.left()) / tile_w_f).ceil().max(0.0)) as usize;
+    let first_k = (((vis.left() - clip_rect.left()) / tile_w_f)
+        .floor()
+        .max(0.0)) as usize;
+    let last_k = (((vis.right() - clip_rect.left()) / tile_w_f)
+        .ceil()
+        .max(0.0)) as usize;
 
     let src_in_secs = cutpilot_core::secs_from_ticks(clip.source_in);
     let src_out_secs = cutpilot_core::secs_from_ticks(clip.source_out);
@@ -2050,8 +2080,14 @@ fn draw_clip_waveform(
         egui::Color32::from_rgba_unmultiplied(12, 26, 20, 115),
     );
     painter.line_segment(
-        [egui::pos2(vis.left(), mid_y), egui::pos2(vis.right(), mid_y)],
-        egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 34)),
+        [
+            egui::pos2(vis.left(), mid_y),
+            egui::pos2(vis.right(), mid_y),
+        ],
+        egui::Stroke::new(
+            1.0,
+            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 34),
+        ),
     );
     let silence_amp: f32 = 0.018; // ~ -35 dB (matches CutPilot default silence detector)
     let rail_h = perceptual_amp(silence_amp) * half_h;
@@ -2059,7 +2095,10 @@ fn draw_clip_waveform(
         let ry = mid_y + sign * rail_h;
         painter.line_segment(
             [egui::pos2(vis.left(), ry), egui::pos2(vis.right(), ry)],
-            egui::Stroke::new(0.75, egui::Color32::from_rgba_unmultiplied(130, 215, 175, 28)),
+            egui::Stroke::new(
+                0.75,
+                egui::Color32::from_rgba_unmultiplied(130, 215, 175, 28),
+            ),
         );
     }
 
@@ -2073,8 +2112,12 @@ fn draw_clip_waveform(
     // Render one high-resolution vertical slice every 1.5 px across the visible
     // portion of the clip (no 300-bar cap!).
     let col_step: f32 = 1.5;
-    let first_col = ((vis.left() - clip_rect.left()) / col_step).floor().max(0.0) as usize;
-    let last_col = ((vis.right() - clip_rect.left()) / col_step).ceil().max(0.0) as usize;
+    let first_col = ((vis.left() - clip_rect.left()) / col_step)
+        .floor()
+        .max(0.0) as usize;
+    let last_col = ((vis.right() - clip_rect.left()) / col_step)
+        .ceil()
+        .max(0.0) as usize;
 
     for col in first_col..=last_col {
         let x0 = clip_rect.left() + col as f32 * col_step;
@@ -2121,8 +2164,14 @@ fn draw_clip_waveform(
                 egui::Color32::from_rgba_unmultiplied(6, 10, 12, 95),
             );
             painter.line_segment(
-                [egui::pos2(x_mid, mid_y - 0.7), egui::pos2(x_mid, mid_y + 0.7)],
-                egui::Stroke::new(col_step, egui::Color32::from_rgba_unmultiplied(85, 130, 110, 110)),
+                [
+                    egui::pos2(x_mid, mid_y - 0.7),
+                    egui::pos2(x_mid, mid_y + 0.7),
+                ],
+                egui::Stroke::new(
+                    col_step,
+                    egui::Color32::from_rgba_unmultiplied(85, 130, 110, 110),
+                ),
             );
             continue;
         }
@@ -2142,7 +2191,10 @@ fn draw_clip_waveform(
         let top_h = (perceptual_amp(pos_amp) * half_h).max(1.2);
         let bot_h = (perceptual_amp(neg_amp) * half_h).max(1.2);
         painter.line_segment(
-            [egui::pos2(x_mid, mid_y - top_h), egui::pos2(x_mid, mid_y + bot_h)],
+            [
+                egui::pos2(x_mid, mid_y - top_h),
+                egui::pos2(x_mid, mid_y + bot_h),
+            ],
             egui::Stroke::new(col_step, peak_color),
         );
 
@@ -2157,7 +2209,10 @@ fn draw_clip_waveform(
                 egui::Color32::from_rgba_unmultiplied(180, 255, 218, 225)
             };
             painter.line_segment(
-                [egui::pos2(x_mid, mid_y - rms_h), egui::pos2(x_mid, mid_y + rms_h)],
+                [
+                    egui::pos2(x_mid, mid_y - rms_h),
+                    egui::pos2(x_mid, mid_y + rms_h),
+                ],
                 egui::Stroke::new(col_step, rms_color),
             );
         }
@@ -2215,8 +2270,8 @@ fn snap_ticks(
 fn ruler_step(zoom: f32) -> f64 {
     let target = 90.0 / zoom.max(MIN_ZOOM) as f64;
     for step in [
-        0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 900.0,
-        1800.0, 3600.0, 7200.0, 14400.0, 28800.0, 43200.0, 86400.0,
+        0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 900.0, 1800.0,
+        3600.0, 7200.0, 14400.0, 28800.0, 43200.0, 86400.0,
     ] {
         if step >= target {
             return step;

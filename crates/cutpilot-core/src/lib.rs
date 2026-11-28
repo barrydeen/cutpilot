@@ -7,7 +7,7 @@ pub mod error;
 pub mod model;
 pub mod ticks;
 
-pub use commands::{Command, KINDS, Outcome, TimeRange};
+pub use commands::{Command, Outcome, TimeRange, KINDS};
 pub use error::CoreError;
 pub use model::{
     Asset, AssetKind, Caption, CaptionStyle, Clip, ClipMotion, ColorGrade, CropRect, Easing,

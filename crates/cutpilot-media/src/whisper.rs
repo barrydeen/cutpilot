@@ -10,7 +10,7 @@
 //! - Returns tick-exact [`TranscriptSegment`]s (`1 centisecond = 36,000 ticks`).
 
 use crate::MediaError;
-use cutpilot_core::{TranscriptSegment, Ticks};
+use cutpilot_core::{Ticks, TranscriptSegment};
 use std::ffi::{c_int, c_void};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -184,7 +184,11 @@ pub fn resolve_or_download_model(
     let fname = model_filename(trimmed)?;
     let dir = models_dir();
     let dest = dir.join(&fname);
-    if dest.metadata().map(|m| m.len() > 1_000_000).unwrap_or(false) {
+    if dest
+        .metadata()
+        .map(|m| m.len() > 1_000_000)
+        .unwrap_or(false)
+    {
         return Ok(dest);
     }
 
@@ -194,9 +198,11 @@ pub fn resolve_or_download_model(
 
     std::fs::create_dir_all(&dir)?;
     let url = model_download_url(trimmed)?;
-    let resp = ureq::get(&url)
-        .call()
-        .map_err(|e| MediaError::BadData(format!("failed to download Whisper model `{trimmed}` from {url}: {e}")))?;
+    let resp = ureq::get(&url).call().map_err(|e| {
+        MediaError::BadData(format!(
+            "failed to download Whisper model `{trimmed}` from {url}: {e}"
+        ))
+    })?;
 
     let total_bytes: Option<u64> = resp
         .header("Content-Length")
@@ -245,17 +251,7 @@ pub fn extract_pcm_16k_mono(path: &Path, cancel: &Arc<AtomicBool>) -> Result<Vec
         .args(["-hide_banner", "-v", "error", "-i"])
         .arg(path)
         .args([
-            "-map",
-            "0:a:0",
-            "-vn",
-            "-sn",
-            "-dn",
-            "-ac",
-            "1",
-            "-ar",
-            "16000",
-            "-f",
-            "f32le",
+            "-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "1", "-ar", "16000", "-f", "f32le",
             "pipe:1",
         ])
         .stdin(Stdio::null())
@@ -363,17 +359,19 @@ pub fn transcribe_file(
     }
 
     let ctx_params = whisper_rs::WhisperContextParameters::default();
-    let ctx = whisper_rs::WhisperContext::new_with_params(&model_path, ctx_params).map_err(|e| {
-        MediaError::BadData(format!(
-            "failed to load Whisper model `{}`: {e}",
-            model_path.display()
-        ))
-    })?;
+    let ctx =
+        whisper_rs::WhisperContext::new_with_params(&model_path, ctx_params).map_err(|e| {
+            MediaError::BadData(format!(
+                "failed to load Whisper model `{}`: {e}",
+                model_path.display()
+            ))
+        })?;
     let mut state = ctx
         .create_state()
         .map_err(|e| MediaError::BadData(format!("failed to create Whisper state: {e}")))?;
 
-    let mut params = whisper_rs::FullParams::new(whisper_rs::SamplingStrategy::Greedy { best_of: 1 });
+    let mut params =
+        whisper_rs::FullParams::new(whisper_rs::SamplingStrategy::Greedy { best_of: 1 });
     let threads = std::thread::available_parallelism()
         .map(|n| n.get().clamp(1, 8) as c_int)
         .unwrap_or(4);
@@ -427,7 +425,9 @@ pub fn transcribe_file(
         params.set_abort_callback_user_data(cancel_ptr as *mut c_void);
         if let Some(ref carrier) = progress_carrier {
             params.set_progress_callback(Some(progress_trampoline));
-            params.set_progress_callback_user_data(carrier as *const ProgressCarrier<'_> as *mut c_void);
+            params.set_progress_callback_user_data(
+                carrier as *const ProgressCarrier<'_> as *mut c_void,
+            );
         }
     }
 
@@ -495,7 +495,10 @@ mod tests {
     #[test]
     fn centisecs_convert_exact_ticks() {
         assert_eq!(centisecs_to_ticks(100), cutpilot_core::TICKS_PER_SEC);
-        assert_eq!(centisecs_to_ticks(250), cutpilot_core::TICKS_PER_SEC * 5 / 2);
+        assert_eq!(
+            centisecs_to_ticks(250),
+            cutpilot_core::TICKS_PER_SEC * 5 / 2
+        );
         assert_eq!(centisecs_to_ticks(-5), 0);
     }
 

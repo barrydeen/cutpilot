@@ -96,8 +96,7 @@ fn full_edit_flow_cuts_dead_space_and_exports() {
             auto_place: Some(true),
         })
         .unwrap();
-    let asset_id: uuid::Uuid =
-        serde_json::from_value(import.data["asset_id"].clone()).unwrap();
+    let asset_id: uuid::Uuid = serde_json::from_value(import.data["asset_id"].clone()).unwrap();
     let placed = import.data["placed_clips"].as_array().unwrap();
     assert_eq!(placed.len(), 2, "video + linked audio clip: {placed:?}");
     let revision = engine.revision();
@@ -112,7 +111,11 @@ fn full_edit_flow_cuts_dead_space_and_exports() {
         })
         .unwrap();
     let ranges = silence.data["ranges"].as_array().unwrap();
-    assert_eq!(ranges.len(), 1, "expected exactly one silent range: {silence:?}");
+    assert_eq!(
+        ranges.len(),
+        1,
+        "expected exactly one silent range: {silence:?}"
+    );
     let start = ranges[0]["start"].as_i64().unwrap();
     let end = ranges[0]["end"].as_i64().unwrap();
     // ~2s..~4s
@@ -176,9 +179,7 @@ fn full_edit_flow_cuts_dead_space_and_exports() {
     assert!(!history.data["undo"].as_array().unwrap().is_empty());
 
     // save, reopen, confirm persistence
-    engine
-        .execute(Command::SaveProject { path: None })
-        .unwrap();
+    engine.execute(Command::SaveProject { path: None }).unwrap();
     engine.execute(Command::CloseProject {}).unwrap();
     engine
         .execute(Command::OpenProject {
@@ -207,8 +208,7 @@ fn full_edit_flow_cuts_dead_space_and_exports() {
             height: None,
         })
         .unwrap();
-    let job_id: uuid::Uuid =
-        serde_json::from_value(render.data["job_id"].clone()).unwrap();
+    let job_id: uuid::Uuid = serde_json::from_value(render.data["job_id"].clone()).unwrap();
 
     // poll the job to completion (bounded wait)
     let deadline = Instant::now() + Duration::from_secs(120);
@@ -228,8 +228,7 @@ fn full_edit_flow_cuts_dead_space_and_exports() {
         }
         std::thread::sleep(Duration::from_millis(150));
     }
-    let final_data =
-        final_data.expect("export job did not finish in time");
+    let final_data = final_data.expect("export job did not finish in time");
     assert!(!final_data["fallback_used"].as_bool().unwrap());
     let actual_duration = final_data["actual_duration_ticks"].as_i64().unwrap();
     assert!(
@@ -237,7 +236,10 @@ fn full_edit_flow_cuts_dead_space_and_exports() {
         "exported duration {actual_duration} ticks, expected ~{expected}"
     );
     assert!(out.is_file());
-    assert!(out.metadata().unwrap().len() > 10_000, "output suspiciously small");
+    assert!(
+        out.metadata().unwrap().len() > 10_000,
+        "output suspiciously small"
+    );
 
     std::fs::remove_dir_all(&tmp).ok();
 }
@@ -276,10 +278,8 @@ fn nvenc_gpu_zero_copy_export_when_hardware_present() {
 
     // Split in the middle so concat runs on GPU surfaces.
     let timeline = engine.execute(Command::GetTimeline {}).unwrap();
-    let first_clip_id: uuid::Uuid = serde_json::from_value(
-        timeline.data["tracks"][0]["clips"][0]["clip_id"].clone(),
-    )
-    .unwrap();
+    let first_clip_id: uuid::Uuid =
+        serde_json::from_value(timeline.data["tracks"][0]["clips"][0]["clip_id"].clone()).unwrap();
     engine
         .execute(Command::SplitClip {
             clip_id: first_clip_id,
@@ -401,8 +401,7 @@ fn wav_import_auto_places_onto_audio_track_and_exports_cleanly() {
     let placed = imported.data["placed_clips"].as_array().unwrap();
     assert_eq!(placed.len(), 1);
     assert_eq!(placed[0]["timeline_start"], 0);
-    let wav_track_id: uuid::Uuid =
-        serde_json::from_value(placed[0]["track_id"].clone()).unwrap();
+    let wav_track_id: uuid::Uuid = serde_json::from_value(placed[0]["track_id"].clone()).unwrap();
 
     // Confirm WAV landed on a distinct audio track (A2), not on A1 behind the video.
     let timeline = engine.execute(Command::GetTimeline {}).unwrap();
@@ -425,8 +424,7 @@ fn wav_import_auto_places_onto_audio_track_and_exports_cleanly() {
             link_group: None,
         })
         .unwrap();
-    let second_clip_id: uuid::Uuid =
-        serde_json::from_value(ins.data["clip_id"].clone()).unwrap();
+    let second_clip_id: uuid::Uuid = serde_json::from_value(ins.data["clip_id"].clone()).unwrap();
     engine
         .execute(Command::UpdateClip {
             clip_id: second_clip_id,
@@ -530,7 +528,10 @@ fn wav_import_auto_places_onto_audio_track_and_exports_cleanly() {
             break;
         }
         if status == "failed" {
-            panic!("audio-only WAV export failed: {}", job.data["state"]["error"]);
+            panic!(
+                "audio-only WAV export failed: {}",
+                job.data["state"]["error"]
+            );
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -585,11 +586,28 @@ fn overlay_clip_placed_after_zero_renders_in_preview_and_export() {
     let base_vid = tmp.join("base-blue.mp4");
     assert!(StdCommand::new("ffmpeg")
         .args([
-            "-hide_banner", "-loglevel", "error", "-y",
-            "-f", "lavfi", "-i", "color=c=blue:s=320x180:r=30:d=5",
-            "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
-            "-t", "5", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast",
-            "-c:a", "aac",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=blue:s=320x180:r=30:d=5",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=48000:cl=stereo",
+            "-t",
+            "5",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-c:a",
+            "aac",
         ])
         .arg(&base_vid)
         .status()
@@ -599,9 +617,22 @@ fn overlay_clip_placed_after_zero_renders_in_preview_and_export() {
     let overlay_vid = tmp.join("hf-red.mov");
     assert!(StdCommand::new("ffmpeg")
         .args([
-            "-hide_banner", "-loglevel", "error", "-y",
-            "-f", "lavfi", "-i", "color=c=red:s=320x180:r=30:d=2",
-            "-t", "2", "-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:s=320x180:r=30:d=2",
+            "-t",
+            "2",
+            "-c:v",
+            "prores_ks",
+            "-profile:v",
+            "4444",
+            "-pix_fmt",
+            "yuva444p10le",
         ])
         .arg(&overlay_vid)
         .status()
@@ -631,8 +662,7 @@ fn overlay_clip_placed_after_zero_renders_in_preview_and_export() {
             auto_place: Some(false),
         })
         .unwrap();
-    let ov_asset_id: uuid::Uuid =
-        serde_json::from_value(ov_imp.data["asset_id"].clone()).unwrap();
+    let ov_asset_id: uuid::Uuid = serde_json::from_value(ov_imp.data["asset_id"].clone()).unwrap();
 
     // Add V2 overlay track (higher index = front) and place the 2s overlay at t=2.5s..4.5s.
     let v2_res = engine
@@ -696,9 +726,15 @@ fn overlay_clip_placed_after_zero_renders_in_preview_and_export() {
     assert!(done, "overlay export timed out");
 
     let (r1, _g1, b1) = sample_center_rgb(&out, 1.0);
-    assert!(b1 > 180 && r1 < 50, "expected blue at t=1.0s, got ({r1}, {_g1}, {b1})");
+    assert!(
+        b1 > 180 && r1 < 50,
+        "expected blue at t=1.0s, got ({r1}, {_g1}, {b1})"
+    );
     let (r2, _g2, b2) = sample_center_rgb(&out, 3.5);
-    assert!(r2 > 180 && b2 < 50, "expected red overlay at t=3.5s, got ({r2}, {_g2}, {b2})");
+    assert!(
+        r2 > 180 && b2 < 50,
+        "expected red overlay at t=3.5s, got ({r2}, {_g2}, {b2})"
+    );
 
     std::fs::remove_dir_all(&tmp).ok();
 }
@@ -978,6 +1014,126 @@ fn voiceover_recording_places_clip_and_supports_undo_and_discard() {
     assert_eq!(discarded.data["discarded"], true);
     assert!(!discard_path.exists());
     assert_eq!(engine.revision(), rev_before);
+
+    std::fs::remove_dir_all(&tmp).ok();
+}
+
+#[test]
+fn nvenc_many_clips_gpu_export_avoids_cuda_oom_when_hardware_present() {
+    require_ffmpeg();
+    let gpu = cutpilot_media::gpu::capabilities();
+    if !gpu.nvenc_h264 {
+        eprintln!("skipping multi-clip NVENC export test: no verified NVENC hardware");
+        return;
+    }
+
+    let tmp = std::env::temp_dir().join(format!("cutpilot-nvenc-many-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let media = tmp.join("hevc-sample.mp4");
+    let vcodec = if gpu.nvenc_hevc {
+        "hevc_nvenc"
+    } else {
+        "h264_nvenc"
+    };
+    let status = StdCommand::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=640x360:rate=30",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000",
+            "-t",
+            "2",
+            "-c:v",
+            vcodec,
+            "-c:a",
+            "aac",
+        ])
+        .arg(&media)
+        .status()
+        .expect("run ffmpeg to synthesize sample clip");
+    assert!(status.success(), "sample clip synthesis failed");
+
+    let mut engine = Engine::new();
+    let project_dir = tmp.join("many.cutpilot");
+    engine
+        .execute(Command::CreateProject {
+            name: "Many Clips GPU Export".into(),
+            path: project_dir,
+            width: Some(640),
+            height: Some(360),
+            fps_num: Some(30),
+            fps_den: Some(1),
+        })
+        .unwrap();
+    let import = engine
+        .execute(Command::ImportMedia {
+            path: media,
+            auto_place: Some(false),
+        })
+        .unwrap();
+    let asset_id: uuid::Uuid = serde_json::from_value(import.data["asset_id"].clone()).unwrap();
+    let tl = engine.execute(Command::GetTimeline {}).unwrap();
+    let v1_id: uuid::Uuid = serde_json::from_value(tl.data["tracks"][0]["track_id"].clone()).unwrap();
+
+    // Place 20 sequential clips on V1 (exceeding the concurrent NVDEC budget).
+    let clip_dur = TICKS_PER_SEC / 2;
+    for i in 0..20 {
+        engine
+            .execute(Command::InsertClip {
+                asset_id,
+                track_id: v1_id,
+                timeline_start: i * clip_dur,
+                source_in: 0,
+                source_out: clip_dur,
+                link_group: None,
+            })
+            .unwrap();
+    }
+
+    let out = tmp.join("many-gpu-out.mp4");
+    let render = engine
+        .execute(Command::StartRender {
+            output_path: Some(out.clone()),
+            video_bitrate_mbps: Some(4.0),
+            use_nvenc: Some(true),
+            codec: Some("h264".into()),
+            preset: Some("fast".into()),
+            width: None,
+            height: None,
+        })
+        .unwrap();
+    let job_id: uuid::Uuid = serde_json::from_value(render.data["job_id"].clone()).unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(90);
+    let mut final_data = None;
+    while Instant::now() < deadline {
+        let job = engine.execute(Command::GetJob { job_id }).unwrap();
+        let status = job.data["state"]["status"].as_str().unwrap().to_string();
+        if status == "done" {
+            final_data = Some(job.data["state"]["data"].clone());
+            break;
+        }
+        if status == "failed" {
+            panic!(
+                "multi-clip GPU export failed: {}",
+                job.data["state"]["error"]
+            );
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let data = final_data.expect("multi-clip GPU export timed out");
+    assert_eq!(data["video_codec"], "h264_nvenc");
+    assert!(!data["fallback_used"].as_bool().unwrap());
+    assert!(!data["gpu_resident"].as_bool().unwrap());
+    assert!(out.is_file());
 
     std::fs::remove_dir_all(&tmp).ok();
 }

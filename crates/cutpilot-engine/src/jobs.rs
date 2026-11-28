@@ -329,7 +329,12 @@ mod tests {
     fn failed_or_cancelled_hyperframes_job_clears_active_state() {
         let mut reg = JobRegistry::new();
         let (id1, _) = reg.start("hyperframes", "fail-case");
-        reg.finish(&id1, JobState::Failed { error: "boom".into() });
+        reg.finish(
+            &id1,
+            JobState::Failed {
+                error: "boom".into(),
+            },
+        );
         assert!(reg.active_jobs_of_kind("hyperframes").is_empty());
 
         let (id2, cancel2) = reg.start("hyperframes", "cancel-case");

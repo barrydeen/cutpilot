@@ -62,12 +62,12 @@ impl McpClient {
     fn wait_response(&mut self, id: u64) -> Value {
         let deadline = Instant::now() + Duration::from_secs(120);
         loop {
-            assert!(Instant::now() < deadline, "timed out waiting for response {id}");
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for response {id}"
+            );
             let mut line = String::new();
-            let n = self
-                .reader
-                .read_line(&mut line)
-                .expect("read server line");
+            let n = self.reader.read_line(&mut line).expect("read server line");
             assert!(n > 0, "server closed stdout while waiting for id {id}");
             let msg: Value = serde_json::from_str(line.trim())
                 .unwrap_or_else(|e| panic!("bad json from server: {e}: {line}"));
@@ -82,12 +82,12 @@ impl McpClient {
     }
 
     fn call_tool(&mut self, name: &str, args: Value) -> Value {
-        let result = self.request(
-            "tools/call",
-            json!({"name": name, "arguments": args}),
-        );
+        let result = self.request("tools/call", json!({"name": name, "arguments": args}));
         assert!(
-            !result.get("isError").and_then(|v| v.as_bool()).unwrap_or(false),
+            !result
+                .get("isError")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
             "tool {name} failed: {result}"
         );
         result
@@ -125,14 +125,34 @@ fn make_sample_media(dir: &Path) -> PathBuf {
     let out = dir.join("pixel-sample.mp4");
     let status = StdCommand::new("ffmpeg")
         .args([
-            "-hide_banner", "-loglevel", "error", "-y",
-            "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30",
-            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=640x360:rate=30",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000",
             "-filter_complex",
             "[1:a]volume=enable='between(t,2,4)':volume=0,volume=0.9[a]",
-            "-map", "0:v", "-map", "[a]",
-            "-t", "8", "-pix_fmt", "yuv420p",
-            "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac",
+            "-map",
+            "0:v",
+            "-map",
+            "[a]",
+            "-t",
+            "8",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-c:a",
+            "aac",
         ])
         .arg(&out)
         .status()
@@ -145,9 +165,20 @@ fn make_sample_wav(dir: &Path) -> PathBuf {
     let out = dir.join("music.wav");
     let status = StdCommand::new("ffmpeg")
         .args([
-            "-hide_banner", "-loglevel", "error", "-y",
-            "-f", "lavfi", "-i", "sine=frequency=660:sample_rate=44100",
-            "-ac", "2", "-t", "3", "-c:a", "pcm_s16le",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=660:sample_rate=44100",
+            "-ac",
+            "2",
+            "-t",
+            "3",
+            "-c:a",
+            "pcm_s16le",
         ])
         .arg(&out)
         .status()
@@ -200,22 +231,63 @@ fn mcp_session_full_youtube_workflow() {
         .map(|t| t["name"].as_str().unwrap().to_string())
         .collect();
     for required in [
-        "system_capabilities", "project_create", "project_open", "project_save",
-        "project_get", "timeline_get", "media_import", "media_list", "media_probe",
-        "media_detect_silence", "media_thumbnail", "media_contact_sheet",
-        "media_waveform", "media_transcribe", "audio_inputs_list",
-        "audio_record_start", "audio_record_status", "audio_record_stop",
+        "system_capabilities",
+        "project_create",
+        "project_open",
+        "project_save",
+        "project_get",
+        "timeline_get",
+        "media_import",
+        "media_list",
+        "media_probe",
+        "media_detect_silence",
+        "media_thumbnail",
+        "media_contact_sheet",
+        "media_waveform",
+        "media_transcribe",
+        "audio_inputs_list",
+        "audio_record_start",
+        "audio_record_status",
+        "audio_record_stop",
         "transcript_get",
-        "transcript_to_captions", "track_add", "track_update", "clip_insert", "clip_move",
-        "clip_trim", "clip_split", "clip_remove", "clip_update",
-        "clip_zoom_pan", "clip_set_speed", "clip_color_grade",
-        "clip_duplicate", "clip_unlink", "marker_add", "marker_remove",
-        "timeline_remove_ranges", "transition_add", "transition_remove",
-        "caption_style_set", "caption_add", "caption_update", "captions_import",
-        "captions_export", "hyperframes_create", "hyperframes_render",
-        "preview_seek", "editor_select", "editor_state_get", "preview_frame",
-        "render_start", "render_status", "render_cancel", "jobs_list",
-        "history_undo", "history_redo", "commands_execute", "commands_batch",
+        "transcript_to_captions",
+        "track_add",
+        "track_update",
+        "clip_insert",
+        "clip_move",
+        "clip_trim",
+        "clip_split",
+        "clip_remove",
+        "clip_update",
+        "clip_zoom_pan",
+        "clip_set_speed",
+        "clip_color_grade",
+        "clip_duplicate",
+        "clip_unlink",
+        "marker_add",
+        "marker_remove",
+        "timeline_remove_ranges",
+        "transition_add",
+        "transition_remove",
+        "caption_style_set",
+        "caption_add",
+        "caption_update",
+        "captions_import",
+        "captions_export",
+        "hyperframes_create",
+        "hyperframes_render",
+        "preview_seek",
+        "editor_select",
+        "editor_state_get",
+        "preview_frame",
+        "render_start",
+        "render_status",
+        "render_cancel",
+        "jobs_list",
+        "history_undo",
+        "history_redo",
+        "commands_execute",
+        "commands_batch",
     ] {
         assert!(
             names.iter().any(|n| n == required),
@@ -249,7 +321,10 @@ fn mcp_session_full_youtube_workflow() {
         }),
     ));
     let asset_id = imported["data"]["asset_id"].as_str().unwrap().to_string();
-    assert_eq!(imported["data"]["placed_clips"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        imported["data"]["placed_clips"].as_array().unwrap().len(),
+        2
+    );
 
     // --- silence ---
     let silence = tool_json(&client.call_tool(
@@ -296,15 +371,16 @@ fn mcp_session_full_youtube_workflow() {
     assert_eq!(seek["kind"], "set_playhead");
 
     // --- wide zoom-out + transcript query ---
-    let zoomed = tool_json(&client.call_tool(
-        "editor_set_zoom",
-        json!({"pixels_per_second": 0.05}),
-    ));
+    let zoomed =
+        tool_json(&client.call_tool("editor_set_zoom", json!({"pixels_per_second": 0.05})));
     assert!((zoomed["data"]["pixels_per_second"].as_f64().unwrap() - 0.05).abs() < 1e-4);
     let tr = tool_json(&client.call_tool("transcript_get", json!({})));
     assert_eq!(tr["data"]["scope"], "timeline");
     assert_eq!(
-        tr["data"]["untranscribed_audio_assets"].as_array().unwrap().len(),
+        tr["data"]["untranscribed_audio_assets"]
+            .as_array()
+            .unwrap()
+            .len(),
         1
     );
 
@@ -345,7 +421,10 @@ fn mcp_session_full_youtube_workflow() {
     let rec_stopped = tool_json(&client.call_tool("audio_record_stop", json!({})));
     assert_eq!(rec_stopped["data"]["discarded"], false);
     assert!(rec_stopped["data"]["duration_ticks"].as_i64().unwrap() > 0);
-    assert_eq!(rec_stopped["data"]["placed_clip"]["timeline_start"], 1_800_000);
+    assert_eq!(
+        rec_stopped["data"]["placed_clip"]["timeline_start"],
+        1_800_000
+    );
     assert!(PathBuf::from(rec_stopped["data"]["path"].as_str().unwrap()).is_file());
     // Undo voiceover so the rest of the e2e duration checks stay identical.
     client.call_tool("history_undo", json!({}));
@@ -380,10 +459,7 @@ fn mcp_session_full_youtube_workflow() {
         json!({"at": 1_800_000, "label": "Punch-in", "color": "#F59E0B"}),
     ));
     let marker_id = m_added["data"]["marker_id"].as_str().unwrap().to_string();
-    let dup = tool_json(&client.call_tool(
-        "clip_duplicate",
-        json!({"clip_id": first_clip_id}),
-    ));
+    let dup = tool_json(&client.call_tool("clip_duplicate", json!({"clip_id": first_clip_id})));
     let dup_id = dup["data"]["clip_id"].as_str().unwrap().to_string();
     client.call_tool("clip_set_speed", json!({"clip_id": dup_id, "speed": 2.0}));
     client.call_tool("clip_unlink", json!({"clip_id": dup_id}));
@@ -420,20 +496,14 @@ fn mcp_session_full_youtube_workflow() {
     let deadline = Instant::now() + Duration::from_secs(180);
     let mut done_data = None;
     while Instant::now() < deadline {
-        let status = tool_json(&client.call_tool(
-            "render_status",
-            json!({"job_id": job_id}),
-        ));
+        let status = tool_json(&client.call_tool("render_status", json!({"job_id": job_id})));
         let state = status["data"]["state"]["status"].as_str().unwrap();
         match state {
             "done" => {
                 done_data = Some(status["data"]["state"]["data"].clone());
                 break;
             }
-            "failed" => panic!(
-                "export failed: {}",
-                status["data"]["state"]["error"]
-            ),
+            "failed" => panic!("export failed: {}", status["data"]["state"]["error"]),
             _ => std::thread::sleep(Duration::from_millis(200)),
         }
     }
@@ -517,7 +587,9 @@ fn mcp_live_ipc_bridge_syncs_with_host_engine() {
     // Verify the host engine (representing the open UI) received the edits live!
     {
         let guard = host_engine.lock().unwrap();
-        let proj = guard.project().expect("host engine should have project open");
+        let proj = guard
+            .project()
+            .expect("host engine should have project open");
         assert_eq!(proj.name, "Live Synced Project");
         assert_eq!(proj.captions.len(), 1);
         assert_eq!(proj.captions[0].text, "Edited live by MCP agent");

@@ -13,12 +13,10 @@ use cutpilot_engine::Engine;
 use rmcp::{
     handler::server::router::tool::ToolRouter,
     handler::server::wrapper::Parameters,
-    model::{
-        CallToolResult, ContentBlock, ErrorData as McpError,
-    },
+    model::{CallToolResult, ContentBlock, ErrorData as McpError},
     tool, tool_handler, tool_router,
     transport::stdio,
-    ServiceExt, ServerHandler,
+    ServerHandler, ServiceExt,
 };
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -61,9 +59,8 @@ fn decode_command(value: Value) -> Result<Command, McpError> {
         .and_then(|k| k.as_str())
         .unwrap_or_default()
         .to_string();
-    serde_json::from_value(value).map_err(|e| {
-        McpError::invalid_params(format!("invalid `{kind}` command: {e}"), None)
-    })
+    serde_json::from_value(value)
+        .map_err(|e| McpError::invalid_params(format!("invalid `{kind}` command: {e}"), None))
 }
 
 fn selection_from(param: SelectionParam) -> Result<Selection, McpError> {
@@ -119,9 +116,9 @@ async fn exec(
                 };
             }
         }
-        let mut guard = engine.lock().map_err(|e| {
-            McpError::internal_error(format!("engine lock poisoned: {e}"), None)
-        })?;
+        let mut guard = engine
+            .lock()
+            .map_err(|e| McpError::internal_error(format!("engine lock poisoned: {e}"), None))?;
         let result = guard.execute_checked(cmd, expected_revision);
         match result {
             Ok(outcome) => Ok(outcome_to_result(outcome)),
@@ -174,7 +171,9 @@ impl CutPilotServer {
         }
     }
 
-    #[tool(description = "Report CutPilot capabilities: ffmpeg/ffprobe/NVENC/Node availability, GPU name, the full command registry, and schema version.")]
+    #[tool(
+        description = "Report CutPilot capabilities: ffmpeg/ffprobe/NVENC/Node availability, GPU name, the full command registry, and schema version."
+    )]
     async fn system_capabilities(
         &self,
         _params: Parameters<EmptyParams>,
@@ -182,7 +181,9 @@ impl CutPilotServer {
         exec(self, Command::SystemCapabilities {}, None).await
     }
 
-    #[tool(description = "Create a new project directory with a fresh timeline (default 3840x2160 @ 30fps, one video + one audio track) and open it in the engine.")]
+    #[tool(
+        description = "Create a new project directory with a fresh timeline (default 3840x2160 @ 30fps, one video + one audio track) and open it in the engine."
+    )]
     async fn project_create(
         &self,
         Parameters(p): Parameters<ProjectCreateParams>,
@@ -203,18 +204,36 @@ impl CutPilotServer {
         &self,
         Parameters(p): Parameters<PathParams>,
     ) -> Result<CallToolResult, McpError> {
-        exec(self, Command::OpenProject { path: path_field(&p.path, "project") }, None).await
+        exec(
+            self,
+            Command::OpenProject {
+                path: path_field(&p.path, "project"),
+            },
+            None,
+        )
+        .await
     }
 
-    #[tool(description = "Write the project to disk. Pass `path` to re-home it into a new directory.")]
+    #[tool(
+        description = "Write the project to disk. Pass `path` to re-home it into a new directory."
+    )]
     async fn project_save(
         &self,
         Parameters(p): Parameters<SaveParams>,
     ) -> Result<CallToolResult, McpError> {
-        exec(self, Command::SaveProject { path: p.path.map(|s| path_field(&s, "project")) }, None).await
+        exec(
+            self,
+            Command::SaveProject {
+                path: p.path.map(|s| path_field(&s, "project")),
+            },
+            None,
+        )
+        .await
     }
 
-    #[tool(description = "Close the current project (unsaved changes are lost; autosave usually covers you).")]
+    #[tool(
+        description = "Close the current project (unsaved changes are lost; autosave usually covers you)."
+    )]
     async fn project_close(
         &self,
         _params: Parameters<EmptyParams>,
@@ -222,7 +241,9 @@ impl CutPilotServer {
         exec(self, Command::CloseProject {}, None).await
     }
 
-    #[tool(description = "Full project document JSON: settings, assets, tracks, clips, captions, transitions, editor state.")]
+    #[tool(
+        description = "Full project document JSON: settings, assets, tracks, clips, captions, transitions, editor state."
+    )]
     async fn project_get(
         &self,
         _params: Parameters<EmptyParams>,
@@ -230,7 +251,9 @@ impl CutPilotServer {
         exec(self, Command::GetProject {}, None).await
     }
 
-    #[tool(description = "Update project name, canvas size, or frame rate (fps_num/fps_den, e.g. 30000/1001).")]
+    #[tool(
+        description = "Update project name, canvas size, or frame rate (fps_num/fps_den, e.g. 30000/1001)."
+    )]
     async fn project_update_settings(
         &self,
         Parameters(p): Parameters<UpdateSettingsParams>,
@@ -245,7 +268,9 @@ impl CutPilotServer {
         exec(self, cmd, None).await
     }
 
-    #[tool(description = "Timeline summary: duration, tracks (with 0-based `index`, `layer_role`, and `video_layer_rank`: lowest video index = back/base layer, higher video indices = front overlays composited on top), clips, transitions, captions, and caption style.")]
+    #[tool(
+        description = "Timeline summary: duration, tracks (with 0-based `index`, `layer_role`, and `video_layer_rank`: lowest video index = back/base layer, higher video indices = front overlays composited on top), clips, transitions, captions, and caption style."
+    )]
     async fn timeline_get(
         &self,
         _params: Parameters<EmptyParams>,
@@ -253,7 +278,9 @@ impl CutPilotServer {
         exec(self, Command::GetTimeline {}, None).await
     }
 
-    #[tool(description = "Probe a media file (video, audio such as WAV/MP3/FLAC, or image) and add it to the bin. With auto_place=true it also lands on the timeline: video at the end of the base track (linked audio clip included), audio-only on an unlocked empty/standalone audio track (creating A2 at 0 if A1 already holds linked video audio). Returns the asset id and probe metadata.")]
+    #[tool(
+        description = "Probe a media file (video, audio such as WAV/MP3/FLAC, or image) and add it to the bin. With auto_place=true it also lands on the timeline: video at the end of the base track (linked audio clip included), audio-only on an unlocked empty/standalone audio track (creating A2 at 0 if A1 already holds linked video audio). Returns the asset id and probe metadata."
+    )]
     async fn media_import(
         &self,
         Parameters(p): Parameters<MediaImportParams>,
@@ -274,7 +301,9 @@ impl CutPilotServer {
         exec(self, Command::RemoveAsset { asset_id: id }, None).await
     }
 
-    #[tool(description = "List every asset with duration, probe metadata, and HyperFrames provenance.")]
+    #[tool(
+        description = "List every asset with duration, probe metadata, and HyperFrames provenance."
+    )]
     async fn media_list(
         &self,
         _params: Parameters<EmptyParams>,
@@ -291,7 +320,9 @@ impl CutPilotServer {
         exec(self, Command::ProbeMedia { asset_id: id }, None).await
     }
 
-    #[tool(description = "Detect silent ranges in an asset's audio. Returns tick ranges (with padding applied) ready for timeline_remove_ranges. Typical dead-space workflow: media_detect_silence -> timeline_remove_ranges (or commands_batch).")]
+    #[tool(
+        description = "Detect silent ranges in an asset's audio. Returns tick ranges (with padding applied) ready for timeline_remove_ranges. Typical dead-space workflow: media_detect_silence -> timeline_remove_ranges (or commands_batch)."
+    )]
     async fn media_detect_silence(
         &self,
         Parameters(p): Parameters<DetectSilenceParams>,
@@ -326,7 +357,15 @@ impl CutPilotServer {
         Parameters(p): Parameters<ContactSheetParams>,
     ) -> Result<CallToolResult, McpError> {
         let id = uuid_field(&p.asset_id, "asset")?;
-        exec(self, Command::ContactSheet { asset_id: id, count: p.count }, None).await
+        exec(
+            self,
+            Command::ContactSheet {
+                asset_id: id,
+                count: p.count,
+            },
+            None,
+        )
+        .await
     }
 
     #[tool(description = "Audio waveform min/max/rms peaks for an asset.")]
@@ -335,10 +374,20 @@ impl CutPilotServer {
         Parameters(p): Parameters<WaveformParams>,
     ) -> Result<CallToolResult, McpError> {
         let id = uuid_field(&p.asset_id, "asset")?;
-        exec(self, Command::Waveform { asset_id: id, buckets: p.buckets }, None).await
+        exec(
+            self,
+            Command::Waveform {
+                asset_id: id,
+                buckets: p.buckets,
+            },
+            None,
+        )
+        .await
     }
 
-    #[tool(description = "Transcribe speech in an asset using CutPilot's built-in Whisper (whisper.cpp). Auto-downloads the selected GGML model (default `base.en`) into the local cache on first use. Runs as a background job by default (poll `render_status`/`jobs_list` then call `transcript_get`), or set `wait: true` to block and return the transcript inline. Set `add_captions: true` to automatically create timed captions too.")]
+    #[tool(
+        description = "Transcribe speech in an asset using CutPilot's built-in Whisper (whisper.cpp). Auto-downloads the selected GGML model (default `base.en`) into the local cache on first use. Runs as a background job by default (poll `render_status`/`jobs_list` then call `transcript_get`), or set `wait: true` to block and return the transcript inline. Set `add_captions: true` to automatically create timed captions too."
+    )]
     async fn media_transcribe(
         &self,
         Parameters(p): Parameters<MediaTranscribeParams>,
@@ -355,7 +404,9 @@ impl CutPilotServer {
         exec(self, cmd, None).await
     }
 
-    #[tool(description = "Read Whisper transcript(s) with exact tick timestamps. Pass `asset_id` for a specific asset's source transcript, or omit `asset_id` to get the full timeline-mapped transcript reflecting current cuts, trims, and clip order (ideal for content-aware editing).")]
+    #[tool(
+        description = "Read Whisper transcript(s) with exact tick timestamps. Pass `asset_id` for a specific asset's source transcript, or omit `asset_id` to get the full timeline-mapped transcript reflecting current cuts, trims, and clip order (ideal for content-aware editing)."
+    )]
     async fn transcript_get(
         &self,
         Parameters(p): Parameters<TranscriptGetParams>,
@@ -367,7 +418,9 @@ impl CutPilotServer {
         exec(self, Command::GetTranscript { asset_id }, None).await
     }
 
-    #[tool(description = "Convert stored Whisper transcript segments into burned-in captions on the timeline (respects current trims and cuts; undoable).")]
+    #[tool(
+        description = "Convert stored Whisper transcript segments into burned-in captions on the timeline (respects current trims and cuts; undoable)."
+    )]
     async fn transcript_to_captions(
         &self,
         Parameters(p): Parameters<TranscriptToCaptionsParams>,
@@ -387,7 +440,9 @@ impl CutPilotServer {
         .await
     }
 
-    #[tool(description = "List available audio input devices (microphones) and recording backends for live voiceover capture.")]
+    #[tool(
+        description = "List available audio input devices (microphones) and recording backends for live voiceover capture."
+    )]
     async fn audio_inputs_list(
         &self,
         _params: Parameters<EmptyParams>,
@@ -395,7 +450,9 @@ impl CutPilotServer {
         exec(self, Command::ListAudioInputs {}, None).await
     }
 
-    #[tool(description = "Start recording a live voiceover WAV file into `<project>/recordings/`. Poll live VU levels with `audio_record_status`, then call `audio_record_stop` to finalize, probe, import, and insert the voiceover onto an audio track at `insert_at_ticks` (default: current playhead) in one undoable step.")]
+    #[tool(
+        description = "Start recording a live voiceover WAV file into `<project>/recordings/`. Poll live VU levels with `audio_record_status`, then call `audio_record_stop` to finalize, probe, import, and insert the voiceover onto an audio track at `insert_at_ticks` (default: current playhead) in one undoable step."
+    )]
     async fn audio_record_start(
         &self,
         Parameters(p): Parameters<AudioRecordStartParams>,
@@ -418,7 +475,9 @@ impl CutPilotServer {
         exec(self, cmd, None).await
     }
 
-    #[tool(description = "Get live audio recording status, elapsed ticks/seconds, and peak/RMS/dB input meter levels.")]
+    #[tool(
+        description = "Get live audio recording status, elapsed ticks/seconds, and peak/RMS/dB input meter levels."
+    )]
     async fn audio_record_status(
         &self,
         _params: Parameters<EmptyParams>,
@@ -426,15 +485,24 @@ impl CutPilotServer {
         exec(self, Command::GetRecordingStatus {}, None).await
     }
 
-    #[tool(description = "Stop the active voiceover recording. By default (`discard: false`), finalizes the WAV file, probes it, imports it into the Media Bin, and inserts it onto the timeline as one undoable step. Pass `discard: true` to cancel and delete the take.")]
+    #[tool(
+        description = "Stop the active voiceover recording. By default (`discard: false`), finalizes the WAV file, probes it, imports it into the Media Bin, and inserts it onto the timeline as one undoable step. Pass `discard: true` to cancel and delete the take."
+    )]
     async fn audio_record_stop(
         &self,
         Parameters(p): Parameters<AudioRecordStopParams>,
     ) -> Result<CallToolResult, McpError> {
-        exec(self, Command::StopAudioRecording { discard: p.discard }, None).await
+        exec(
+            self,
+            Command::StopAudioRecording { discard: p.discard },
+            None,
+        )
+        .await
     }
 
-    #[tool(description = "Add a track (`video` or `audio`). Video tracks composite back-to-front by track index: the lowest-index video track (V1) is the back-most base layer, and higher-index video tracks (V2, V3, …) composite in front on top. Audio tracks all mix together.")]
+    #[tool(
+        description = "Add a track (`video` or `audio`). Video tracks composite back-to-front by track index: the lowest-index video track (V1) is the back-most base layer, and higher-index video tracks (V2, V3, …) composite in front on top. Audio tracks all mix together."
+    )]
     async fn track_add(
         &self,
         Parameters(p): Parameters<TrackAddParams>,
@@ -463,13 +531,23 @@ impl CutPilotServer {
         exec(self, cmd, None).await
     }
 
-    #[tool(description = "Reorder a track to a 0-based `to_index` in `project.tracks`. Video tracks composite back-to-front by index: lower index = farther back (the lowest-index video track is the base background layer), higher index = closer to front (composited on top). To bring an overlay track (e.g. HyperFrames) in front of another video track, move it to a higher `to_index`.")]
+    #[tool(
+        description = "Reorder a track to a 0-based `to_index` in `project.tracks`. Video tracks composite back-to-front by index: lower index = farther back (the lowest-index video track is the base background layer), higher index = closer to front (composited on top). To bring an overlay track (e.g. HyperFrames) in front of another video track, move it to a higher `to_index`."
+    )]
     async fn track_move(
         &self,
         Parameters(p): Parameters<TrackMoveParams>,
     ) -> Result<CallToolResult, McpError> {
         let id = uuid_field(&p.track_id, "track")?;
-        exec(self, Command::MoveTrack { track_id: id, to_index: p.to_index }, None).await
+        exec(
+            self,
+            Command::MoveTrack {
+                track_id: id,
+                to_index: p.to_index,
+            },
+            None,
+        )
+        .await
     }
 
     #[tool(description = "Remove an empty track.")]
@@ -481,7 +559,9 @@ impl CutPilotServer {
         exec(self, Command::RemoveTrack { track_id: id }, None).await
     }
 
-    #[tool(description = "Place an asset range on a track. Times are ticks (3,600,000 per second). source_in/source_out select the used part of the source; the file is never modified.")]
+    #[tool(
+        description = "Place an asset range on a track. Times are ticks (3,600,000 per second). source_in/source_out select the used part of the source; the file is never modified."
+    )]
     async fn clip_insert(
         &self,
         Parameters(p): Parameters<ClipInsertParams>,
@@ -503,7 +583,9 @@ impl CutPilotServer {
         exec(self, cmd, None).await
     }
 
-    #[tool(description = "Move a clip on the timeline. Linked clips (same link_group) move with it.")]
+    #[tool(
+        description = "Move a clip on the timeline. Linked clips (same link_group) move with it."
+    )]
     async fn clip_move(
         &self,
         Parameters(p): Parameters<ClipMoveParams>,
@@ -536,13 +618,23 @@ impl CutPilotServer {
         exec(self, cmd, None).await
     }
 
-    #[tool(description = "Cut a clip at a timeline tick into two clips. Linked clips cut at the same position.")]
+    #[tool(
+        description = "Cut a clip at a timeline tick into two clips. Linked clips cut at the same position."
+    )]
     async fn clip_split(
         &self,
         Parameters(p): Parameters<ClipSplitParams>,
     ) -> Result<CallToolResult, McpError> {
         let id = uuid_field(&p.clip_id, "clip")?;
-        exec(self, Command::SplitClip { clip_id: id, at: p.at }, None).await
+        exec(
+            self,
+            Command::SplitClip {
+                clip_id: id,
+                at: p.at,
+            },
+            None,
+        )
+        .await
     }
 
     #[tool(description = "Remove a clip from the timeline.")]
@@ -554,7 +646,9 @@ impl CutPilotServer {
         exec(self, Command::RemoveClip { clip_id: id }, None).await
     }
 
-    #[tool(description = "Update clip volume, opacity, static zoom/scale, pan x/y offset, rotation_deg, flip_h/flip_v, edge crop (crop_left/right/top/bottom), or fades. Transform fields apply to BOTH base and overlay video clips.")]
+    #[tool(
+        description = "Update clip volume, opacity, static zoom/scale, pan x/y offset, rotation_deg, flip_h/flip_v, edge crop (crop_left/right/top/bottom), or fades. Transform fields apply to BOTH base and overlay video clips."
+    )]
     async fn clip_update(
         &self,
         Parameters(p): Parameters<ClipUpdateParams>,
@@ -591,7 +685,9 @@ impl CutPilotServer {
         exec(self, cmd, None).await
     }
 
-    #[tool(description = "Animate smooth zoom and pan (Ken Burns, slow zoom in/out, punch-in, smooth pan) across a video or image clip. Use a preset (`zoom_in`, `zoom_out`, `punch_in`, `pan_right`, `pan_left`, `none`) and/or explicit `start_scale`/`end_scale` (`1.0..=10.0`), `start_pan_x`/`y`, `end_pan_x`/`y` (`-1.0..=1.0`), and `easing` (`linear`, `ease_in_out`, `ease_in`, `ease_out`). Set `clear: true` to remove motion.")]
+    #[tool(
+        description = "Animate smooth zoom and pan (Ken Burns, slow zoom in/out, punch-in, smooth pan) across a video or image clip. Use a preset (`zoom_in`, `zoom_out`, `punch_in`, `pan_right`, `pan_left`, `none`) and/or explicit `start_scale`/`end_scale` (`1.0..=10.0`), `start_pan_x`/`y`, `end_pan_x`/`y` (`-1.0..=1.0`), and `easing` (`linear`, `ease_in_out`, `ease_in`, `ease_out`). Set `clear: true` to remove motion."
+    )]
     async fn clip_zoom_pan(
         &self,
         Parameters(p): Parameters<ClipZoomPanParams>,
@@ -601,8 +697,9 @@ impl CutPilotServer {
             None
         } else {
             let base = match p.preset.as_deref() {
-                Some(name) => ClipMotion::preset(name)
-                    .map_err(|e| McpError::invalid_params(e, None))?,
+                Some(name) => {
+                    ClipMotion::preset(name).map_err(|e| McpError::invalid_params(e, None))?
+                }
                 None => Some(ClipMotion {
                     start_scale: 1.0,
                     end_scale: 1.2,
@@ -635,26 +732,46 @@ impl CutPilotServer {
                         m.end_pan_y = v;
                     }
                     if let Some(e) = p.easing.as_deref() {
-                        m.easing = Easing::parse(e)
-                            .map_err(|err| McpError::invalid_params(err, None))?;
+                        m.easing =
+                            Easing::parse(e).map_err(|err| McpError::invalid_params(err, None))?;
                     }
                     Some(m)
                 }
             }
         };
-        exec(self, Command::SetClipMotion { clip_id: id, motion }, None).await
+        exec(
+            self,
+            Command::SetClipMotion {
+                clip_id: id,
+                motion,
+            },
+            None,
+        )
+        .await
     }
 
-    #[tool(description = "Change playback speed of a clip (`0.25..=8.0`; `0.5` = slow-mo, `1.0` = normal, `2.0` = 2x fast-forward). Updates linked A/V partners together and scales timeline duration and audio tempo (`atempo`) automatically.")]
+    #[tool(
+        description = "Change playback speed of a clip (`0.25..=8.0`; `0.5` = slow-mo, `1.0` = normal, `2.0` = 2x fast-forward). Updates linked A/V partners together and scales timeline duration and audio tempo (`atempo`) automatically."
+    )]
     async fn clip_set_speed(
         &self,
         Parameters(p): Parameters<ClipSpeedParams>,
     ) -> Result<CallToolResult, McpError> {
         let id = uuid_field(&p.clip_id, "clip")?;
-        exec(self, Command::SetClipSpeed { clip_id: id, speed: p.speed }, None).await
+        exec(
+            self,
+            Command::SetClipSpeed {
+                clip_id: id,
+                speed: p.speed,
+            },
+            None,
+        )
+        .await
     }
 
-    #[tool(description = "Apply color grading and classic filters to a video clip: brightness (`-1..1`), contrast (`0..3`), saturation (`0..3`, `0` = B&W), gamma (`0.1..4`), gaussian blur (`0..20`), and vignette (`0..1`). Omitted fields default to neutral; set `reset: true` to clear all adjustments.")]
+    #[tool(
+        description = "Apply color grading and classic filters to a video clip: brightness (`-1..1`), contrast (`0..3`), saturation (`0..3`, `0` = B&W), gamma (`0.1..4`), gaussian blur (`0..20`), and vignette (`0..1`). Omitted fields default to neutral; set `reset: true` to clear all adjustments."
+    )]
     async fn clip_color_grade(
         &self,
         Parameters(p): Parameters<ClipColorParams>,
@@ -676,7 +793,9 @@ impl CutPilotServer {
         exec(self, Command::SetClipColor { clip_id: id, color }, None).await
     }
 
-    #[tool(description = "Duplicate a clip (and its linked A/V partner if linked) preserving all transforms, zoom/pan, speed, and color effects. Places immediately after the clip by default, or at `timeline_start`.")]
+    #[tool(
+        description = "Duplicate a clip (and its linked A/V partner if linked) preserving all transforms, zoom/pan, speed, and color effects. Places immediately after the clip by default, or at `timeline_start`."
+    )]
     async fn clip_duplicate(
         &self,
         Parameters(p): Parameters<ClipDuplicateParams>,
@@ -693,7 +812,9 @@ impl CutPilotServer {
         .await
     }
 
-    #[tool(description = "Unlink a clip from its A/V link group so video and audio can be moved, trimmed, or deleted independently (for J-cuts, L-cuts, or replacing camera audio with a separate WAV track).")]
+    #[tool(
+        description = "Unlink a clip from its A/V link group so video and audio can be moved, trimmed, or deleted independently (for J-cuts, L-cuts, or replacing camera audio with a separate WAV track)."
+    )]
     async fn clip_unlink(
         &self,
         Parameters(p): Parameters<ClipIdParams>,
@@ -702,7 +823,9 @@ impl CutPilotServer {
         exec(self, Command::UnlinkClip { clip_id: id }, None).await
     }
 
-    #[tool(description = "Add a named timeline marker (chapter point, beat, or edit note) at a tick. Markers appear on the timeline ruler and shift automatically on ripple edits.")]
+    #[tool(
+        description = "Add a named timeline marker (chapter point, beat, or edit note) at a tick. Markers appear on the timeline ruler and shift automatically on ripple edits."
+    )]
     async fn marker_add(
         &self,
         Parameters(p): Parameters<MarkerAddParams>,
@@ -728,7 +851,9 @@ impl CutPilotServer {
         exec(self, Command::RemoveMarker { marker_id: id }, None).await
     }
 
-    #[tool(description = "Delete a tick range, optionally rippling later content left. With `tracks` omitted it applies to every unlocked track (linked A/V cuts together). For multiple ranges pass descending order via commands_batch.")]
+    #[tool(
+        description = "Delete a tick range, optionally rippling later content left. With `tracks` omitted it applies to every unlocked track (linked A/V cuts together). For multiple ranges pass descending order via commands_batch."
+    )]
     async fn timeline_remove_ranges(
         &self,
         Parameters(p): Parameters<RemoveRangesParams>,
@@ -752,7 +877,9 @@ impl CutPilotServer {
         exec(self, cmd, None).await
     }
 
-    #[tool(description = "Add a fade-through-color transition at a cut (a base clip start/end tick).")]
+    #[tool(
+        description = "Add a fade-through-color transition at a cut (a base clip start/end tick)."
+    )]
     async fn transition_add(
         &self,
         Parameters(p): Parameters<TransitionAddParams>,
@@ -781,12 +908,16 @@ impl CutPilotServer {
         exec(self, Command::RemoveTransition { transition_id: id }, None).await
     }
 
-    #[tool(description = "Set the burned-in caption style (font, size, colors, margin, alignment).")]
+    #[tool(
+        description = "Set the burned-in caption style (font, size, colors, margin, alignment)."
+    )]
     async fn caption_style_set(
         &self,
         Parameters(p): Parameters<CaptionStyleParams>,
     ) -> Result<CallToolResult, McpError> {
-        let cmd = Command::SetCaptionStyle { style: style_from(&p) };
+        let cmd = Command::SetCaptionStyle {
+            style: style_from(&p),
+        };
         exec(self, cmd, None).await
     }
 
@@ -795,7 +926,16 @@ impl CutPilotServer {
         &self,
         Parameters(p): Parameters<CaptionAddParams>,
     ) -> Result<CallToolResult, McpError> {
-        exec(self, Command::AddCaption { start: p.start, end: p.end, text: p.text }, None).await
+        exec(
+            self,
+            Command::AddCaption {
+                start: p.start,
+                end: p.end,
+                text: p.text,
+            },
+            None,
+        )
+        .await
     }
 
     #[tool(description = "Update a caption's timing or text.")]
@@ -822,7 +962,9 @@ impl CutPilotServer {
         exec(self, Command::RemoveCaption { caption_id: id }, None).await
     }
 
-    #[tool(description = "Import an .srt or .vtt file into the caption track (with optional tick offset). One undo step.")]
+    #[tool(
+        description = "Import an .srt or .vtt file into the caption track (with optional tick offset). One undo step."
+    )]
     async fn captions_import(
         &self,
         Parameters(p): Parameters<ImportCaptionsParams>,
@@ -839,10 +981,19 @@ impl CutPilotServer {
         &self,
         Parameters(p): Parameters<ExportCaptionsParams>,
     ) -> Result<CallToolResult, McpError> {
-        exec(self, Command::ExportCaptions { path: path_field(&p.path, "captions") }, None).await
+        exec(
+            self,
+            Command::ExportCaptions {
+                path: path_field(&p.path, "captions"),
+            },
+            None,
+        )
+        .await
     }
 
-    #[tool(description = "Author a HyperFrames composition (plain HTML with seekable animations) and render it via the `hyperframes` CLI. Transparent overlays render to ProRes 4444 with alpha; opaque clips render to MP4. With wait=false (default) a job starts and the clip auto-inserts when a status call observes completion. Node 22+ and the hyperframes CLI are required.")]
+    #[tool(
+        description = "Author a HyperFrames composition (plain HTML with seekable animations) and render it via the `hyperframes` CLI. Transparent overlays render to ProRes 4444 with alpha; opaque clips render to MP4. With wait=false (default) a job starts and the clip auto-inserts when a status call observes completion. Node 22+ and the hyperframes CLI are required."
+    )]
     async fn hyperframes_create(
         &self,
         Parameters(p): Parameters<HyperFramesCreateParams>,
@@ -861,13 +1012,23 @@ impl CutPilotServer {
         exec(self, cmd, None).await
     }
 
-    #[tool(description = "Replace a managed composition's index.html source (re-render with hyperframes_render).")]
+    #[tool(
+        description = "Replace a managed composition's index.html source (re-render with hyperframes_render)."
+    )]
     async fn hyperframes_update(
         &self,
         Parameters(p): Parameters<HyperFramesUpdateParams>,
     ) -> Result<CallToolResult, McpError> {
         let id = uuid_field(&p.asset_id, "asset")?;
-        exec(self, Command::UpdateHyperFramesSource { asset_id: id, html: p.html }, None).await
+        exec(
+            self,
+            Command::UpdateHyperFramesSource {
+                asset_id: id,
+                html: p.html,
+            },
+            None,
+        )
+        .await
     }
 
     #[tool(description = "Re-render a managed composition to its cached output file.")]
@@ -876,7 +1037,15 @@ impl CutPilotServer {
         Parameters(p): Parameters<HyperFramesRenderParams>,
     ) -> Result<CallToolResult, McpError> {
         let id = uuid_field(&p.asset_id, "asset")?;
-        exec(self, Command::RenderHyperFrames { asset_id: id, wait: p.wait }, None).await
+        exec(
+            self,
+            Command::RenderHyperFrames {
+                asset_id: id,
+                wait: p.wait,
+            },
+            None,
+        )
+        .await
     }
 
     #[tool(description = "Move the playhead (viewer state; not undoable).")]
@@ -904,7 +1073,14 @@ impl CutPilotServer {
         &self,
         Parameters(p): Parameters<ZoomParams>,
     ) -> Result<CallToolResult, McpError> {
-        exec(self, Command::SetZoom { pixels_per_second: p.pixels_per_second }, None).await
+        exec(
+            self,
+            Command::SetZoom {
+                pixels_per_second: p.pixels_per_second,
+            },
+            None,
+        )
+        .await
     }
 
     #[tool(description = "Current playhead, selection, and zoom.")]
@@ -915,7 +1091,9 @@ impl CutPilotServer {
         exec(self, Command::GetEditorState {}, None).await
     }
 
-    #[tool(description = "Composite preview frame (base + overlays + captions text listed) at a tick, returned as a JPEG image. Use this to visually verify edits.")]
+    #[tool(
+        description = "Composite preview frame (base + overlays + captions text listed) at a tick, returned as a JPEG image. Use this to visually verify edits."
+    )]
     async fn preview_frame(
         &self,
         Parameters(p): Parameters<PreviewFrameParams>,
@@ -927,7 +1105,9 @@ impl CutPilotServer {
         exec(self, cmd, None).await
     }
 
-    #[tool(description = "Start the final MP4 export as a background job (zero-copy NVIDIA NVENC when available, HEVC/H.264/AV1 support, custom output resolution via width/height, automatic software fallback, AAC audio, faststart). Poll render_status until done. The output is ffprobe-verified before the job reports success.")]
+    #[tool(
+        description = "Start the final MP4 export as a background job (zero-copy NVIDIA NVENC when available, HEVC/H.264/AV1 support, custom output resolution via width/height, automatic software fallback, AAC audio, faststart). Poll render_status until done. The output is ffprobe-verified before the job reports success."
+    )]
     async fn render_start(
         &self,
         Parameters(p): Parameters<RenderStartParams>,
@@ -944,7 +1124,9 @@ impl CutPilotServer {
         exec(self, cmd, None).await
     }
 
-    #[tool(description = "Check a job (render or HyperFrames). Also finalizes completed HyperFrames renders into the timeline.")]
+    #[tool(
+        description = "Check a job (render or HyperFrames). Also finalizes completed HyperFrames renders into the timeline."
+    )]
     async fn render_status(
         &self,
         Parameters(p): Parameters<JobIdParams>,
@@ -994,7 +1176,9 @@ impl CutPilotServer {
         exec(self, Command::HistoryList {}, None).await
     }
 
-    #[tool(description = "Execute any registry command by tagged JSON, e.g. {\"kind\":\"set_playhead\",\"ticks\":0}. Optionally with expected_revision for optimistic concurrency. The full registry is in system_capabilities.")]
+    #[tool(
+        description = "Execute any registry command by tagged JSON, e.g. {\"kind\":\"set_playhead\",\"ticks\":0}. Optionally with expected_revision for optimistic concurrency. The full registry is in system_capabilities."
+    )]
     async fn commands_execute(
         &self,
         Parameters(p): Parameters<CommandsExecuteParams>,
@@ -1003,7 +1187,9 @@ impl CutPilotServer {
         exec(self, cmd, p.expected_revision).await
     }
 
-    #[tool(description = "Apply a list of registry commands atomically: either every command lands or none does. Pure edits and editor state only. Pass expected_revision to guard against concurrent edits.")]
+    #[tool(
+        description = "Apply a list of registry commands atomically: either every command lands or none does. Pure edits and editor state only. Pass expected_revision to guard against concurrent edits."
+    )]
     async fn commands_batch(
         &self,
         Parameters(p): Parameters<CommandsBatchParams>,
@@ -1021,14 +1207,18 @@ impl CutPilotServer {
     }
 }
 
-#[tool_handler(name = "cutpilot", version = "0.1.0", instructions = "CutPilot is an MCP-first video editor for YouTube. \
+#[tool_handler(
+    name = "cutpilot",
+    version = "0.1.0",
+    instructions = "CutPilot is an MCP-first video editor for YouTube. \
 Typical workflow: project_create -> media_import (auto_place) -> media_transcribe / transcript_get \
 for speech-aware editing and media_detect_silence for dead space -> timeline_remove_ranges or \
 commands_batch to cut -> transcript_to_captions / caption_add / captions_import for captions -> \
 transition_add and hyperframes_create for transitions and animated overlays -> preview_frame to \
 inspect -> render_start + render_status polling to export an MP4. All times are integer ticks: \
 3,600,000 ticks = 1 second (frame-exact for 29.97/23.976 too). Use commands_execute / \
-commands_batch for anything the named tools do not cover; the registry is in system_capabilities.")]
+commands_batch for anything the named tools do not cover; the registry is in system_capabilities."
+)]
 impl ServerHandler for CutPilotServer {}
 
 /// Run the stdio MCP server. Never write to stdout here — it is the protocol.

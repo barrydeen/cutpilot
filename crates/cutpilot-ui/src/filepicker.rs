@@ -86,9 +86,7 @@ pub const VIDEO_EXTENSIONS: &[&str] = &[
 pub const AUDIO_EXTENSIONS: &[&str] = &[
     "wav", "wave", "mp3", "aac", "flac", "ogg", "m4a", "opus", "aiff", "aif", "wma",
 ];
-pub const IMAGE_EXTENSIONS: &[&str] = &[
-    "jpg", "jpeg", "png", "webp", "bmp", "gif", "tiff",
-];
+pub const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "bmp", "gif", "tiff"];
 
 fn all_media_extensions() -> Vec<&'static str> {
     let mut all = Vec::with_capacity(
@@ -120,10 +118,7 @@ fn pick_via_portal(title: &str) -> PickerOutcome {
         .add_filter("All files", &["*"]);
     match pollster::block_on(dialog.pick_files()) {
         Some(handles) => {
-            let paths: Vec<PathBuf> = handles
-                .iter()
-                .map(|h| h.path().to_path_buf())
-                .collect();
+            let paths: Vec<PathBuf> = handles.iter().map(|h| h.path().to_path_buf()).collect();
             if paths.is_empty() {
                 PickerOutcome::Cancelled
             } else {
@@ -175,11 +170,24 @@ fn portal_filechooser_available() -> bool {
 fn pick_zenity(title: &str) -> PickerOutcome {
     let all_media = all_media_extensions();
     let output = Command::new("zenity")
-        .args(["--file-selection", "--multiple", "--title", title, "--separator", "\n"])
+        .args([
+            "--file-selection",
+            "--multiple",
+            "--title",
+            title,
+            "--separator",
+            "\n",
+        ])
         .arg("--file-filter")
-        .arg(zenity_filter_arg("All Media (Video, Audio, Images)", &all_media))
+        .arg(zenity_filter_arg(
+            "All Media (Video, Audio, Images)",
+            &all_media,
+        ))
         .arg("--file-filter")
-        .arg(zenity_filter_arg("Audio (WAV, MP3, FLAC)", AUDIO_EXTENSIONS))
+        .arg(zenity_filter_arg(
+            "Audio (WAV, MP3, FLAC)",
+            AUDIO_EXTENSIONS,
+        ))
         .arg("--file-filter")
         .arg(zenity_filter_arg("Video", VIDEO_EXTENSIONS))
         .arg("--file-filter")
@@ -310,9 +318,7 @@ fn percent_decode(s: &str) -> String {
 
 fn which(tool: &str) -> bool {
     std::env::var_os("PATH")
-        .map(|paths| {
-            std::env::split_paths(&paths).any(|dir| dir.join(tool).is_file())
-        })
+        .map(|paths| std::env::split_paths(&paths).any(|dir| dir.join(tool).is_file()))
         .unwrap_or(false)
 }
 

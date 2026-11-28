@@ -10,7 +10,9 @@ use cutpilot_core::{
     edit, Asset, AssetKind, Clip, Command, Outcome, Project, ProjectSettings, Selection, Ticks,
     Track, TrackKind, Transcript, SCHEMA_VERSION,
 };
-use cutpilot_media::{export, ffprobe, frames, hyperframes, record, silence, srt, waveform, whisper};
+use cutpilot_media::{
+    export, ffprobe, frames, hyperframes, record, silence, srt, waveform, whisper,
+};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -132,11 +134,7 @@ impl RecordingMonitor {
                 ..Default::default()
             };
         };
-        let m = v
-            .metrics
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_default();
+        let m = v.metrics.lock().map(|g| g.clone()).unwrap_or_default();
         LiveRecordingSnapshot {
             recording: true,
             recording_id: Some(v.id),
@@ -213,7 +211,10 @@ impl Engine {
 
     /// Current revision, or 0 with no project.
     pub fn revision(&self) -> u64 {
-        self.active.as_ref().map(|a| a.project.revision).unwrap_or(0)
+        self.active
+            .as_ref()
+            .map(|a| a.project.revision)
+            .unwrap_or(0)
     }
 
     /// Execute one command against the engine.
@@ -234,10 +235,9 @@ impl Engine {
         if let Some(expected) = expected_revision {
             let actual = self.revision();
             if expected != actual {
-                return Err(EngineError::Core(cutpilot_core::CoreError::RevisionMismatch {
-                    expected,
-                    actual,
-                }));
+                return Err(EngineError::Core(
+                    cutpilot_core::CoreError::RevisionMismatch { expected, actual },
+                ));
             }
         }
         self.execute(cmd)
@@ -310,9 +310,10 @@ impl Engine {
         at_ticks: Option<Ticks>,
         max_width: u32,
     ) -> Result<frames::RgbaFrame, EngineError> {
-        let active = self.active.as_ref().ok_or(EngineError::Core(
-            cutpilot_core::CoreError::NoProject,
-        ))?;
+        let active = self
+            .active
+            .as_ref()
+            .ok_or(EngineError::Core(cutpilot_core::CoreError::NoProject))?;
         let t = at_ticks.unwrap_or(active.project.editor.playhead_ticks);
         preview::composite_frame(&active.project, t, max_width)
     }
@@ -369,7 +370,12 @@ impl Engine {
                         "fps": self.active.as_ref().unwrap().project.settings.fps.display(),
                     }
                 });
-                Ok(Outcome::new(self.revision(), &kind, data, "created project"))
+                Ok(Outcome::new(
+                    self.revision(),
+                    &kind,
+                    data,
+                    "created project",
+                ))
             }
             Command::OpenProject { path } => {
                 let project = project_io::load(path)?;
@@ -403,12 +409,7 @@ impl Engine {
                 let file = project_io::project_file(&dir);
                 project_io::write_atomic(&file, &active.project)?;
                 let data = json!({"path": file.display().to_string()});
-                Ok(Outcome::new(
-                    self.revision(),
-                    &kind,
-                    data,
-                    "saved project",
-                ))
+                Ok(Outcome::new(self.revision(), &kind, data, "saved project"))
             }
             Command::CloseProject {} => {
                 if let Some(rec) = self.recording.take() {
@@ -474,7 +475,12 @@ impl Engine {
                     "project": serde_json::to_value(&active.project)
                         .map_err(|e| EngineError::Validation(e.to_string()))?,
                 });
-                Ok(Outcome::new(self.revision(), &kind, data, "project document"))
+                Ok(Outcome::new(
+                    self.revision(),
+                    &kind,
+                    data,
+                    "project document",
+                ))
             }
             Command::GetTimeline {} => {
                 let active = self.require_active()?;
@@ -501,9 +507,10 @@ impl Engine {
             // ----- history -----
             Command::Undo {} => {
                 let active = self.require_active_mut()?;
-                let snapshot = active.undo.pop().ok_or_else(|| {
-                    EngineError::Validation("nothing to undo".into())
-                })?;
+                let snapshot = active
+                    .undo
+                    .pop()
+                    .ok_or_else(|| EngineError::Validation("nothing to undo".into()))?;
                 let current = active.project.revision;
                 active.redo.push(Snapshot {
                     project: active.project.clone(),
@@ -522,9 +529,10 @@ impl Engine {
             }
             Command::Redo {} => {
                 let active = self.require_active_mut()?;
-                let snapshot = active.redo.pop().ok_or_else(|| {
-                    EngineError::Validation("nothing to redo".into())
-                })?;
+                let snapshot = active
+                    .redo
+                    .pop()
+                    .ok_or_else(|| EngineError::Validation("nothing to redo".into()))?;
                 let current = active.project.revision;
                 let label = snapshot.label.trim_start_matches("redo:").to_string();
                 active.undo.push(Snapshot {
@@ -630,8 +638,10 @@ impl Engine {
                 let active = self.require_active()?;
                 let asset = require_asset(&active.project, asset_id)?;
                 let jpeg = frames::contact_sheet_jpeg(&asset.path, count.unwrap_or(8))?;
-                Ok(Outcome::new(self.revision(), &kind, json!({}), "contact sheet")
-                    .with_binary("image/jpeg", jpeg))
+                Ok(
+                    Outcome::new(self.revision(), &kind, json!({}), "contact sheet")
+                        .with_binary("image/jpeg", jpeg),
+                )
             }
             Command::Waveform { asset_id, buckets } => {
                 let active = self.require_active()?;
@@ -768,14 +778,24 @@ impl Engine {
                     Self::autosave(active)?;
                 }
                 let data = json!({"imported": imported, "captions": data_captions});
-                Ok(Outcome::new(self.revision(), &kind, data, "imported captions"))
+                Ok(Outcome::new(
+                    self.revision(),
+                    &kind,
+                    data,
+                    "imported captions",
+                ))
             }
             Command::ExportCaptions { path } => {
                 let active = self.require_active()?;
                 let doc = srt::to_srt(active.project.captions.clone());
                 std::fs::write(path, doc)?;
                 let data = json!({"path": path.display().to_string(), "count": active.project.captions.len()});
-                Ok(Outcome::new(self.revision(), &kind, data, "exported captions"))
+                Ok(Outcome::new(
+                    self.revision(),
+                    &kind,
+                    data,
+                    "exported captions",
+                ))
             }
 
             // ----- HyperFrames -----
@@ -801,7 +821,12 @@ impl Engine {
                     *height,
                     wait.unwrap_or(false),
                 )?;
-                Ok(Outcome::new(self.revision(), &kind, data, "created HyperFrames clip"))
+                Ok(Outcome::new(
+                    self.revision(),
+                    &kind,
+                    data,
+                    "created HyperFrames clip",
+                ))
             }
             Command::UpdateHyperFramesSource { asset_id, html } => {
                 let active = self.require_active_mut()?;
@@ -811,14 +836,18 @@ impl Engine {
                     .iter_mut()
                     .find(|a| &a.id == asset_id)
                     .ok_or_else(|| EngineError::Validation(format!("unknown asset {asset_id}")))?;
-                let generated = asset
-                    .generated
-                    .as_mut()
-                    .ok_or_else(|| EngineError::Validation("asset is not a HyperFrames composition".into()))?;
+                let generated = asset.generated.as_mut().ok_or_else(|| {
+                    EngineError::Validation("asset is not a HyperFrames composition".into())
+                })?;
                 generated.html = html.clone();
                 std::fs::write(generated.source_dir.join("index.html"), html)?;
                 let data = json!({"asset_id": asset_id, "source_updated": true});
-                Ok(Outcome::new(self.revision(), &kind, data, "updated composition source"))
+                Ok(Outcome::new(
+                    self.revision(),
+                    &kind,
+                    data,
+                    "updated composition source",
+                ))
             }
             Command::RenderHyperFrames { asset_id, wait } => {
                 let (name, transparent, source_dir, duration, overlay) = {
@@ -858,14 +887,14 @@ impl Engine {
             }
 
             // ----- preview -----
-            Command::PreviewFrame { ticks: at, max_width } => {
+            Command::PreviewFrame {
+                ticks: at,
+                max_width,
+            } => {
                 let active = self.require_active()?;
                 let t = at.unwrap_or(active.project.editor.playhead_ticks);
-                let (jpeg, w, h) = preview::composite_jpeg(
-                    &active.project,
-                    t,
-                    max_width.unwrap_or(960),
-                )?;
+                let (jpeg, w, h) =
+                    preview::composite_jpeg(&active.project, t, max_width.unwrap_or(960))?;
                 let captions: Vec<&str> = active
                     .project
                     .captions_at(t)
@@ -914,6 +943,7 @@ impl Engine {
                     use_nvenc: *use_nvenc,
                     hwaccel: None,
                     gpu_resident: None,
+                    available_vram_mb: None,
                     video_bitrate_mbps: *video_bitrate_mbps,
                     audio_bitrate_kbps: 256,
                     codec: parsed_codec,
@@ -923,7 +953,10 @@ impl Engine {
                 };
                 let (job_id, cancel) = {
                     let mut reg = self.jobs.lock().expect("job registry lock");
-                    reg.start("render", &format!("export {out_w}×{out_h} {}", out.display()))
+                    reg.start(
+                        "render",
+                        &format!("export {out_w}×{out_h} {}", out.display()),
+                    )
                 };
                 let progress = progress_sink(&self.jobs, job_id);
                 let registry = self.jobs.clone();
@@ -964,7 +997,12 @@ impl Engine {
                             reg.finish(&job_id, JobState::Cancelled);
                         }
                         Err(e) => {
-                            reg.finish(&job_id, JobState::Failed { error: e.to_string() });
+                            reg.finish(
+                                &job_id,
+                                JobState::Failed {
+                                    error: e.to_string(),
+                                },
+                            );
                         }
                     }
                 });
@@ -976,19 +1014,19 @@ impl Engine {
                     "auto_detected_nvenc": export::detect_nvenc(),
                     "codec": parsed_codec.label(),
                 });
-                Ok(Outcome::new(
-                    self.revision(),
-                    &kind,
-                    data,
-                    "export started",
-                ))
+                Ok(Outcome::new(self.revision(), &kind, data, "export started"))
             }
             Command::CancelJob { job_id } => {
                 let mut reg = self.jobs.lock().expect("job registry lock");
                 let ok = reg.cancel(job_id);
                 let data = json!({"job_id": job_id, "cancel_requested": ok});
                 if ok {
-                    Ok(Outcome::new(self.revision(), &kind, data, "cancellation requested"))
+                    Ok(Outcome::new(
+                        self.revision(),
+                        &kind,
+                        data,
+                        "cancellation requested",
+                    ))
                 } else {
                     Err(EngineError::Validation(format!(
                         "job {job_id} is not running"
@@ -998,10 +1036,15 @@ impl Engine {
             Command::GetJob { job_id } => {
                 self.poll_jobs()?;
                 let reg = self.jobs.lock().expect("job registry lock");
-                let job = reg.get(job_id).ok_or_else(|| {
-                    EngineError::Validation(format!("unknown job {job_id}"))
-                })?;
-                Ok(Outcome::new(self.revision(), &kind, job.to_json(), "job status"))
+                let job = reg
+                    .get(job_id)
+                    .ok_or_else(|| EngineError::Validation(format!("unknown job {job_id}")))?;
+                Ok(Outcome::new(
+                    self.revision(),
+                    &kind,
+                    job.to_json(),
+                    "job status",
+                ))
             }
             Command::ListJobs {} => {
                 self.poll_jobs()?;
@@ -1026,6 +1069,7 @@ impl Engine {
                     "nvenc_av1": gpu.nvenc_av1,
                     "cuda_filters": gpu.cuda_filters,
                     "nvdec": gpu.nvdec,
+                    "vram_total_mb": gpu.vram_total_mb,
                     "npx_available": hyperframes::sidecar_available(),
                     "gpu": gpu.gpu_name.clone().unwrap_or_else(|| "unknown".into()),
                     "audio_recording": rec.available,
@@ -1115,8 +1159,7 @@ impl Engine {
             if !allowed {
                 return Err(EngineError::Batch {
                     kind: cmd.kind().to_string(),
-                    reason: "only pure project edits and editor state are batchable"
-                        .into(),
+                    reason: "only pure project edits and editor state are batchable".into(),
                 });
             }
             if matches!(cmd, Command::CommandsBatch { .. }) {
@@ -1232,11 +1275,10 @@ impl Engine {
                             active.project.clips.push(clip);
                         }
                         AssetKind::Video | AssetKind::Image => {
-                            let v_track = active
-                                .project
-                                .base_video_track()
-                                .map(|t| t.id)
-                                .ok_or_else(|| EngineError::Validation("no video track".into()))?;
+                            let v_track =
+                                active.project.base_video_track().map(|t| t.id).ok_or_else(
+                                    || EngineError::Validation("no video track".into()),
+                                )?;
                             let start = track_end(&active.project, &v_track);
                             let group = if probed.probe.has_audio && kind == AssetKind::Video {
                                 Some(Uuid::new_v4())
@@ -1354,7 +1396,11 @@ impl Engine {
             probe: None,
             generated: Some(cutpilot_core::GeneratedAsset {
                 source_dir: dir.clone(),
-                format: if transparent { "mov".into() } else { "mp4".into() },
+                format: if transparent {
+                    "mov".into()
+                } else {
+                    "mp4".into()
+                },
                 transparent,
                 width: w,
                 height: h,
@@ -1445,7 +1491,12 @@ impl Engine {
                     reg.finish(&job_id, JobState::Cancelled);
                 }
                 Err(e) => {
-                    reg.finish(&job_id, JobState::Failed { error: e.to_string() });
+                    reg.finish(
+                        &job_id,
+                        JobState::Failed {
+                            error: e.to_string(),
+                        },
+                    );
                 }
             }
         });
@@ -1492,16 +1543,15 @@ impl Engine {
     ) -> Result<(), EngineError> {
         let render_path: PathBuf = {
             let reg = self.jobs.lock().expect("job registry lock");
-            let job = reg.get(&job_id).ok_or_else(|| {
-                EngineError::Validation(format!("unknown job {job_id}"))
-            })?;
+            let job = reg
+                .get(&job_id)
+                .ok_or_else(|| EngineError::Validation(format!("unknown job {job_id}")))?;
             match &job.state {
-                JobState::Done { data, .. } => data["path"]
-                    .as_str()
-                    .map(PathBuf::from)
-                    .ok_or_else(|| {
+                JobState::Done { data, .. } => {
+                    data["path"].as_str().map(PathBuf::from).ok_or_else(|| {
                         EngineError::Validation("render job finished without an output path".into())
-                    })?,
+                    })?
+                }
                 _ => return Ok(()), // not actually finished yet
             }
         };
@@ -1750,15 +1800,14 @@ impl Engine {
     ) -> Result<(), EngineError> {
         let transcript: Transcript = {
             let reg = self.jobs.lock().expect("job registry lock");
-            let job = reg.get(&job_id).ok_or_else(|| {
-                EngineError::Validation(format!("unknown job {job_id}"))
-            })?;
+            let job = reg
+                .get(&job_id)
+                .ok_or_else(|| EngineError::Validation(format!("unknown job {job_id}")))?;
             match &job.state {
-                JobState::Done { data, .. } => {
-                    serde_json::from_value(data["transcript"].clone()).map_err(|e| {
-                        EngineError::Validation(format!("corrupt transcript payload: {e}"))
-                    })?
-                }
+                JobState::Done { data, .. } => serde_json::from_value(data["transcript"].clone())
+                    .map_err(|e| {
+                    EngineError::Validation(format!("corrupt transcript payload: {e}"))
+                })?,
                 _ => return Ok(()),
             }
         };
@@ -1816,9 +1865,10 @@ impl Engine {
         let (recordings_dir, insert_at, preview_track_id, default_sr) = {
             let active = self.require_active()?;
             if let Some(tid) = track_id {
-                let track = active.project.track(&tid).ok_or_else(|| {
-                    EngineError::Validation(format!("unknown track {tid}"))
-                })?;
+                let track = active
+                    .project
+                    .track(&tid)
+                    .ok_or_else(|| EngineError::Validation(format!("unknown track {tid}")))?;
                 if track.kind != TrackKind::Audio {
                     return Err(EngineError::Validation(format!(
                         "track `{}` is not an audio track",
@@ -2203,7 +2253,9 @@ fn choose_voiceover_track(
     let existing_vo = project
         .tracks
         .iter()
-        .filter(|t| t.kind == TrackKind::Audio && t.name.to_ascii_lowercase().starts_with("voiceover"))
+        .filter(|t| {
+            t.kind == TrackKind::Audio && t.name.to_ascii_lowercase().starts_with("voiceover")
+        })
         .count();
     let name = if existing_vo == 0 {
         "Voiceover".to_string()

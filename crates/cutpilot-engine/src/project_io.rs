@@ -23,10 +23,7 @@ pub fn project_dir(path: &Path) -> PathBuf {
 }
 
 /// Create a fresh project directory. Fails if one already exists.
-pub fn create_new(
-    dir: &Path,
-    project: &Project,
-) -> Result<PathBuf, EngineError> {
+pub fn create_new(dir: &Path, project: &Project) -> Result<PathBuf, EngineError> {
     std::fs::create_dir_all(dir)?;
     let file = project_file(dir);
     if file.exists() {
@@ -54,12 +51,8 @@ pub fn write_atomic(path: &Path, project: &Project) -> Result<(), EngineError> {
 /// Load and validate a project document.
 pub fn load(path: &Path) -> Result<Project, EngineError> {
     let file = project_file(path);
-    let raw = std::fs::read_to_string(&file).map_err(|e| {
-        EngineError::Validation(format!(
-            "cannot read `{}`: {e}",
-            file.display()
-        ))
-    })?;
+    let raw = std::fs::read_to_string(&file)
+        .map_err(|e| EngineError::Validation(format!("cannot read `{}`: {e}", file.display())))?;
     let project: Project = serde_json::from_str(&raw).map_err(|e| {
         EngineError::Validation(format!(
             "`{}` is not a valid CutPilot project: {e}",

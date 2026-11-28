@@ -293,8 +293,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("test.wf2");
         let peaks = vec![
-            Peak { min: -0.8, max: 0.9, rms: 0.45 },
-            Peak { min: -0.01, max: 0.01, rms: 0.004 },
+            Peak {
+                min: -0.8,
+                max: 0.9,
+                rms: 0.45,
+            },
+            Peak {
+                min: -0.01,
+                max: 0.01,
+                rms: 0.004,
+            },
         ];
         save_peaks_bin(&file, &peaks).unwrap();
         let loaded = load_peaks_bin(&file).unwrap();

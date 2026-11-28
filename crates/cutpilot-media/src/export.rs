@@ -74,10 +74,15 @@ impl ExportPreset {
 pub struct ExportOptions {
     /// `None` = auto-detect NVENC, `Some(false)` forces software encoding.
     pub use_nvenc: Option<bool>,
-    /// `None` = use CUDA decode when NVENC is used. Forced off on fallback.
+    /// `None` = use CUDA decode when NVENC is used and concurrent decoders fit
+    /// within the GPU VRAM budget. Forced off on fallback.
     pub hwaccel: Option<bool>,
     /// `None` = allow zero-copy GPU-resident CUDA pipeline when eligible.
     pub gpu_resident: Option<bool>,
+    /// Available GPU VRAM in MiB used to budget concurrent NVDEC decoders when
+    /// `hwaccel` is `None`. `export_project` populates this from `nvidia-smi`;
+    /// `None` in pure `build_export_plan` calls assumes a conservative default.
+    pub available_vram_mb: Option<u64>,
     pub video_bitrate_mbps: Option<f64>,
     pub audio_bitrate_kbps: u32,
     pub codec: VideoCodec,
@@ -94,6 +99,7 @@ impl Default for ExportOptions {
             use_nvenc: None,
             hwaccel: None,
             gpu_resident: None,
+            available_vram_mb: None,
             video_bitrate_mbps: None,
             audio_bitrate_kbps: 256,
             codec: VideoCodec::H264,
@@ -185,12 +191,14 @@ pub fn default_bitrate_mbps(project: &Project) -> f64 {
 }
 
 enum InputSpec {
-    /// Seekable media: `[hwaccel] -ss start -t dur -i path`.
+    /// Seekable media: `[hwaccel] [-threads:v n] [-vn] -ss start -t dur -i path`.
     Media {
         path: PathBuf,
         seek: Option<(f64, f64)>,
         hw_cuda: bool,
         cuda_surfaces: bool,
+        video_threads: Option<u32>,
+        no_video: bool,
     },
     /// Still image: `-loop 1 -t dur -i path`.
     Still { path: PathBuf, dur: f64 },
@@ -213,6 +221,8 @@ impl InputSpec {
                 seek,
                 hw_cuda,
                 cuda_surfaces,
+                video_threads,
+                no_video,
             } => {
                 let mut args = Vec::new();
                 if *hw_cuda {
@@ -222,6 +232,16 @@ impl InputSpec {
                         args.push("-hwaccel_output_format".into());
                         args.push("cuda".into());
                     }
+                    args.push("-hwaccel_device".into());
+                    args.push("cu".into());
+                } else if !*no_video {
+                    if let Some(threads) = video_threads {
+                        args.push("-threads:v".into());
+                        args.push(threads.to_string());
+                    }
+                }
+                if *no_video {
+                    args.push("-vn".into());
                 }
                 if let Some((start, dur)) = seek {
                     args.push("-ss".into());
@@ -329,6 +349,66 @@ fn resolve_encoder(codec: VideoCodec, use_nvenc: bool) -> &'static str {
     }
 }
 
+/// Hard cap on simultaneous NVDEC/CUVID hardware decoders in a single ffmpeg
+/// filtergraph. FFmpeg opens all input decoders up front and keeps their DPB
+/// surfaces resident in VRAM until `concat` drains earlier clips.
+const MAX_CONCURRENT_NVDEC_DECODERS: usize = 12;
+/// Reserve headroom for NVENC encode surfaces, CUDA runtime context, and
+/// display/UI consumers before allocating NVDEC decoders.
+const NVENC_VRAM_HEADROOM_MB: u64 = 1_500;
+/// Conservative GPU VRAM assumption when live telemetry is unavailable.
+const DEFAULT_ASSUMED_VRAM_MB: u64 = 6_144;
+
+/// Conservative estimate of VRAM (in MiB) held by a single concurrent NVDEC
+/// decoder's DPB and surface pool while `concat` holds all inputs open.
+fn estimate_nvdec_clip_vram_mb(asset: &cutpilot_core::Asset) -> u64 {
+    let Some(probe) = &asset.probe else {
+        return 512;
+    };
+    if probe.width == 0 || probe.height == 0 {
+        return 512;
+    }
+    let pixels = (probe.width as u64) * (probe.height as u64);
+    let uhd_pixels: u64 = 3840 * 2160;
+    let is_10bit_capable = matches!(probe.video_codec.as_deref(), Some("hevc" | "av1" | "vp9"));
+    let base_4k_mb: u64 = if is_10bit_capable { 850 } else { 450 };
+    ((pixels * base_4k_mb) / uhd_pixels).max(128)
+}
+
+/// True when enabling NVDEC on all eligible base-track video inputs fits
+/// safely inside the concurrent decoder limit and available GPU VRAM.
+fn nvdec_fits_vram_budget(
+    project: &Project,
+    base_clips: &[&Clip],
+    available_vram_mb: Option<u64>,
+) -> bool {
+    let mut nvdec_count = 0usize;
+    let mut estimated_mb = 0u64;
+    for clip in base_clips {
+        let Some(asset) = project.asset(&clip.asset_id) else {
+            continue;
+        };
+        if asset.kind != AssetKind::Video {
+            continue;
+        }
+        let codec_supported = asset
+            .probe
+            .as_ref()
+            .map(|p| gpu::nvdec_supported_codec(p.video_codec.as_deref()))
+            .unwrap_or(false);
+        if codec_supported {
+            nvdec_count += 1;
+            estimated_mb = estimated_mb.saturating_add(estimate_nvdec_clip_vram_mb(asset));
+        }
+    }
+    if nvdec_count == 0 {
+        return true;
+    }
+    let vram_mb = available_vram_mb.unwrap_or(DEFAULT_ASSUMED_VRAM_MB);
+    let usable_mb = (vram_mb.saturating_sub(NVENC_VRAM_HEADROOM_MB) * 65) / 100;
+    nvdec_count <= MAX_CONCURRENT_NVDEC_DECODERS && estimated_mb <= usable_mb
+}
+
 /// Build the full ffmpeg plan without running anything. Pure + unit-tested.
 pub fn build_export_plan(
     project: &Project,
@@ -361,9 +441,7 @@ pub fn build_export_plan(
         .unwrap_or(0);
 
     if base_clips.is_empty() && audio_only_end <= 0 {
-        return Err(
-            "the timeline has no clips; insert media before exporting".into(),
-        );
+        return Err("the timeline has no clips; insert media before exporting".into());
     }
     let gap_map = GapMap::new_for_fps(&base_clips, *fps);
     let expected_duration_ticks: Ticks = if base_clips.is_empty() {
@@ -377,7 +455,10 @@ pub fn build_export_plan(
         .unwrap_or_else(|| default_bitrate_mbps_for(settings_w, settings_h, *fps));
     let nvenc = opts.use_nvenc.unwrap_or_else(detect_nvenc);
     let video_codec = resolve_encoder(opts.codec, nvenc);
-    let hwaccel = opts.hwaccel.unwrap_or(nvenc);
+    let hwaccel = match opts.hwaccel {
+        Some(explicit) => explicit,
+        None => nvenc && nvdec_fits_vram_budget(project, &base_clips, opts.available_vram_mb),
+    };
 
     let base_track_id = base_track.map(|t| t.id);
     let overlay_tracks: Vec<_> = project
@@ -385,6 +466,33 @@ pub fn build_export_plan(
         .iter()
         .filter(|t| t.kind == TrackKind::Video && Some(t.id) != base_track_id && !t.hidden)
         .collect();
+    let base_video_inputs = base_clips
+        .iter()
+        .filter(|c| {
+            project
+                .asset(&c.asset_id)
+                .map(|a| a.kind == AssetKind::Video)
+                .unwrap_or(false)
+        })
+        .count();
+    let overlay_video_inputs: usize = overlay_tracks
+        .iter()
+        .flat_map(|t| project.clips_on_track(&t.id))
+        .filter(|c| {
+            project
+                .asset(&c.asset_id)
+                .map(|a| a.kind == AssetKind::Video)
+                .unwrap_or(false)
+        })
+        .count();
+    let total_video_inputs = base_video_inputs + overlay_video_inputs;
+    let sw_video_threads: Option<u32> = if total_video_inputs >= 40 {
+        Some(2)
+    } else if total_video_inputs >= 16 {
+        Some(4)
+    } else {
+        None
+    };
     let has_overlays = overlay_tracks
         .iter()
         .any(|t| !project.clips_on_track(&t.id).is_empty());
@@ -414,7 +522,9 @@ pub fn build_export_plan(
                     .unwrap_or(false)
         });
 
-    let want_gpu_resident = opts.gpu_resident.unwrap_or_else(|| gpu::capabilities().cuda_filters);
+    let want_gpu_resident = opts
+        .gpu_resident
+        .unwrap_or_else(|| gpu::capabilities().cuda_filters);
     let gpu_resident = nvenc
         && hwaccel
         && want_gpu_resident
@@ -508,6 +618,8 @@ pub fn build_export_plan(
                 seek: Some((cutpilot_core::secs_from_ticks(clip.source_in), src_read_dur)),
                 hw_cuda: clip_nvdec,
                 cuda_surfaces: gpu_resident,
+                video_threads: sw_video_threads,
+                no_video: false,
             },
         };
         let idx = b.add_input(input);
@@ -566,7 +678,14 @@ pub fn build_export_plan(
             chain.push(',');
             chain.push_str(&fps_arg);
             if let Some(motion) = &clip.motion {
-                append_motion_zoompan(&mut chain, motion, settings_w, settings_h, *fps, export_secs);
+                append_motion_zoompan(
+                    &mut chain,
+                    motion,
+                    settings_w,
+                    settings_h,
+                    *fps,
+                    export_secs,
+                );
             }
             append_color_grade(&mut chain, clip);
             chain.push_str(&fade_filters_for_clip(project, clip, export_secs));
@@ -582,13 +701,10 @@ pub fn build_export_plan(
         // Segment audio: only pull embedded audio from the base video clip if
         // no Audio-track clip represents it (neither via shared `link_group`
         // nor as an unlinked clip of the same asset overlapping this window).
-        let covered_by_audio_track = base_clip_covered_by_audio_track(
-            clip,
-            &linked_audio_groups,
-            &audio_track_clips,
-        );
-        let has_audio = !covered_by_audio_track
-            && asset.probe.as_ref().map(|p| p.has_audio).unwrap_or(false);
+        let covered_by_audio_track =
+            base_clip_covered_by_audio_track(clip, &linked_audio_groups, &audio_track_clips);
+        let has_audio =
+            !covered_by_audio_track && asset.probe.as_ref().map(|p| p.has_audio).unwrap_or(false);
         let audio_label = b.label("a");
         if has_audio {
             let mut achain = format!("[{idx}:a]asetpts=PTS-STARTPTS");
@@ -658,6 +774,8 @@ pub fn build_export_plan(
                     seek: Some((cutpilot_core::secs_from_ticks(clip.source_in), src_dur)),
                     hw_cuda: false,
                     cuda_surfaces: false,
+                    video_threads: sw_video_threads,
+                    no_video: false,
                 },
             };
             let idx = b.add_input(input);
@@ -672,7 +790,9 @@ pub fn build_export_plan(
             chain.push_str(&format!(",scale={pw}:{ph},setsar=1"));
             if clip.rotation_deg.abs() > 0.01 {
                 let rad = (clip.rotation_deg as f64).to_radians();
-                chain.push_str(&format!(",format=rgba,rotate={rad:.6}:fillcolor=0x00000000"));
+                chain.push_str(&format!(
+                    ",format=rgba,rotate={rad:.6}:fillcolor=0x00000000"
+                ));
             }
             chain.push(',');
             chain.push_str(&fps_arg);
@@ -710,8 +830,10 @@ pub fn build_export_plan(
             chain.push_str(&format!("[{ov_label}]"));
             b.filter(chain);
 
-            let px = ((settings_w as f64 - pw as f64) / 2.0 + clip.x_offset as f64 * sx).round() as i64;
-            let py = ((settings_h as f64 - ph as f64) / 2.0 + clip.y_offset as f64 * sy).round() as i64;
+            let px =
+                ((settings_w as f64 - pw as f64) / 2.0 + clip.x_offset as f64 * sx).round() as i64;
+            let py =
+                ((settings_h as f64 - ph as f64) / 2.0 + clip.y_offset as f64 * sy).round() as i64;
             let next = b.label("mix");
             b.filter(format!(
                 "{current}[{ov_label}]overlay=x={px}:y={py}:eof_action=pass:\
@@ -778,6 +900,8 @@ pub fn build_export_plan(
                     seek: Some((cutpilot_core::secs_from_ticks(clip.source_in), src_dur)),
                     hw_cuda: false,
                     cuda_surfaces: false,
+                    video_threads: None,
+                    no_video: true,
                 },
             };
             let idx = b.add_input(input);
@@ -829,6 +953,10 @@ pub fn build_export_plan(
     }
 
     // --- assemble argv ---
+    let any_hw_cuda = b
+        .inputs
+        .iter()
+        .any(|s| matches!(s, InputSpec::Media { hw_cuda: true, .. }));
     let mut args: Vec<String> = vec![
         "-hide_banner".into(),
         "-nostats".into(),
@@ -837,6 +965,14 @@ pub fn build_export_plan(
         "-progress".into(),
         "pipe:1".into(),
     ];
+    if any_hw_cuda {
+        args.push("-init_hw_device".into());
+        args.push("cuda=cu:0".into());
+        if gpu_resident {
+            args.push("-filter_hw_device".into());
+            args.push("cu".into());
+        }
+    }
     for input in &b.inputs {
         args.extend(input.args());
     }
@@ -914,7 +1050,7 @@ pub fn build_export_plan(
         args,
         expected_duration_ticks,
         video_codec,
-        uses_hwaccel: hwaccel,
+        uses_hwaccel: any_hw_cuda,
         gpu_resident,
         width: settings_w,
         height: settings_h,
@@ -1040,11 +1176,7 @@ fn append_motion_zoompan(
     };
     // Oversample 2x up to 1080p for sub-pixel-smooth panning without jitter.
     if out_w <= 1920 && out_h <= 1080 {
-        chain.push_str(&format!(
-            ",scale={}:{}:flags=bicubic",
-            out_w * 2,
-            out_h * 2
-        ));
+        chain.push_str(&format!(",scale={}:{}:flags=bicubic", out_w * 2, out_h * 2));
     }
     chain.push_str(&format!(
         ",zoompan=z='{z_expr}':x='(iw-iw/zoom)*(0.5+0.5*{px_expr})':\
@@ -1128,7 +1260,9 @@ fn base_clip_covered_by_audio_track(
     let v_start = base_clip.timeline_start;
     let v_end = base_clip.timeline_end();
     audio_track_clips.iter().any(|ac| {
-        ac.asset_id == base_clip.asset_id && ac.timeline_start < v_end && v_start < ac.timeline_end()
+        ac.asset_id == base_clip.asset_id
+            && ac.timeline_start < v_end
+            && v_start < ac.timeline_end()
     })
 }
 
@@ -1251,14 +1385,7 @@ pub fn export_project(
         std::fs::write(&path, ass_doc)?;
         ass_path = Some(path);
     }
-    let result = run_export_with_sidecar(
-        project,
-        out,
-        ass_path.as_deref(),
-        opts,
-        progress,
-        cancel,
-    );
+    let result = run_export_with_sidecar(project, out, ass_path.as_deref(), opts, progress, cancel);
     if let Some(p) = &ass_path {
         let _ = std::fs::remove_file(p);
     }
@@ -1273,8 +1400,13 @@ fn run_export_with_sidecar(
     progress: Option<Arc<dyn Fn(f64) + Send + Sync>>,
     cancel: Arc<AtomicBool>,
 ) -> Result<ExportStats, MediaError> {
-    let plan =
-        build_export_plan(project, out, ass_path, opts).map_err(MediaError::BadData)?;
+    let mut effective_opts = opts.clone();
+    if effective_opts.available_vram_mb.is_none() && effective_opts.use_nvenc != Some(false) {
+        effective_opts.available_vram_mb =
+            gpu::free_vram_mb().or_else(|| gpu::capabilities().vram_total_mb);
+    }
+    let plan = build_export_plan(project, out, ass_path, &effective_opts)
+        .map_err(MediaError::BadData)?;
     let total_secs = cutpilot_core::secs_from_ticks(plan.expected_duration_ticks);
 
     let run = |plan: &ExportPlan| {
@@ -1291,34 +1423,49 @@ fn run_export_with_sidecar(
         Ok(_) => finish_stats(out, &plan, false),
         Err(MediaError::Cancelled) => Err(MediaError::Cancelled),
         Err(first_error) => {
-            // Tier 2: if zero-copy CUDA surfaces failed (e.g., 10-bit/HDR stream),
-            // retry with NVENC encoding + CPU filtergraph (still GPU-accelerated!).
-            if plan.gpu_resident {
+            // Tier 2: if CUDA decode or zero-copy CUDA surfaces failed (e.g.,
+            // 10-bit/HDR stream or CUVID OOM), retry with CPU decode + NVENC
+            // encoding (still GPU-accelerated!).
+            if plan.video_codec.ends_with("_nvenc") && (plan.gpu_resident || plan.uses_hwaccel) {
+                if let Some(cb) = &progress {
+                    cb(0.0);
+                }
                 let hybrid_opts = ExportOptions {
                     gpu_resident: Some(false),
                     hwaccel: Some(false),
-                    ..opts.clone()
+                    ..effective_opts.clone()
                 };
                 if let Ok(hybrid) = build_export_plan(project, out, ass_path, &hybrid_opts) {
-                    if run(&hybrid).is_ok() {
-                        return finish_stats(out, &hybrid, false);
+                    match run(&hybrid) {
+                        Ok(_) => return finish_stats(out, &hybrid, false),
+                        Err(MediaError::Cancelled) => return Err(MediaError::Cancelled),
+                        Err(_) => {}
                     }
                 }
             }
             // Tier 3: software fallback if NVENC/CUDA failed.
             if plan.video_codec.ends_with("_nvenc") || plan.uses_hwaccel {
+                if let Some(cb) = &progress {
+                    cb(0.0);
+                }
                 let fallback_opts = ExportOptions {
                     use_nvenc: Some(false),
                     hwaccel: Some(false),
                     gpu_resident: Some(false),
                     codec: VideoCodec::H264,
-                    ..opts.clone()
+                    ..effective_opts
                 };
                 let fallback = build_export_plan(project, out, ass_path, &fallback_opts)
                     .map_err(MediaError::BadData)?;
-                if run(&fallback).is_ok() {
-                    return finish_stats(out, &fallback, true);
-                }
+                return match run(&fallback) {
+                    Ok(_) => finish_stats(out, &fallback, true),
+                    Err(MediaError::Cancelled) => Err(MediaError::Cancelled),
+                    Err(fallback_err) => Err(MediaError::Ffmpeg {
+                        message: format!(
+                            "GPU export failed ({first_error}); CPU fallback also failed ({fallback_err})"
+                        ),
+                    }),
+                };
             }
             Err(first_error)
         }
@@ -1330,11 +1477,8 @@ fn finish_stats(
     plan: &ExportPlan,
     fallback_used: bool,
 ) -> Result<ExportStats, MediaError> {
-    let actual = ffprobe::verify_output(
-        out,
-        plan.expected_duration_ticks,
-        (plan.width, plan.height),
-    )?;
+    let actual =
+        ffprobe::verify_output(out, plan.expected_duration_ticks, (plan.width, plan.height))?;
     Ok(ExportStats {
         output_path: out.to_path_buf(),
         video_codec: plan.video_codec.to_string(),
@@ -1467,15 +1611,24 @@ mod tests {
         .unwrap();
         let joined = plan.args.join(" ");
         assert!(joined.contains("-filter_complex"), "missing filter graph");
-        assert!(joined.contains("concat=n=2:v=1:a=0"), "missing video concat: {joined}");
-        assert!(joined.contains("concat=n=2:v=0:a=1"), "missing audio concat");
+        assert!(
+            joined.contains("concat=n=2:v=1:a=0"),
+            "missing video concat: {joined}"
+        );
+        assert!(
+            joined.contains("concat=n=2:v=0:a=1"),
+            "missing audio concat"
+        );
         assert!(joined.contains("fade=t=in"), "missing fade in");
         assert!(joined.contains("fade=t=out"), "missing fade out");
         assert!(joined.contains("ass=/tmp/c.ass"), "missing ass burn");
         assert!(joined.contains("amix=inputs=2:duration=first:normalize=0"));
         assert!(joined.contains("afade=t=out"));
         assert!(joined.contains("volume=0.5000"));
-        assert!(joined.contains("anullsrc=r=48000:cl=stereo"), "silent audio bed missing");
+        assert!(
+            joined.contains("anullsrc=r=48000:cl=stereo"),
+            "silent audio bed missing"
+        );
         assert!(joined.contains("libx264"));
         assert!(!joined.contains("h264_nvenc"));
         assert!(joined.contains("+faststart"));
@@ -1512,7 +1665,9 @@ mod tests {
         let plan = build_export_plan(&p, Path::new("/tmp/out.mp4"), None, &opts).unwrap();
         let joined = plan.args.join(" ");
         assert!(plan.gpu_resident);
-        assert!(joined.contains("-hwaccel cuda -hwaccel_output_format cuda"));
+        assert!(joined.contains("-init_hw_device cuda=cu:0"));
+        assert!(joined.contains("-filter_hw_device cu"));
+        assert!(joined.contains("-hwaccel cuda -hwaccel_output_format cuda -hwaccel_device cu"));
         assert!(joined.contains("scale_cuda=1920:1080:format=nv12:passthrough=1"));
         assert!(joined.contains("h264_nvenc -preset p2 -tune ull"));
     }
@@ -1568,7 +1723,10 @@ mod tests {
         let joined = plan.args.join(" ");
         // V1 embedded audio [0:a] MUST NOT be pulled when an audio clip of the
         // same asset overlaps on an Audio track (avoids double-mixed echo!).
-        assert!(!joined.contains("[0:a]"), "unlinked audio double-mixed: {joined}");
+        assert!(
+            !joined.contains("[0:a]"),
+            "unlinked audio double-mixed: {joined}"
+        );
         assert!(joined.contains("volume=2.0000"));
     }
 
@@ -1678,7 +1836,10 @@ mod tests {
         };
         let plan = build_export_plan(&p, Path::new("/tmp/out.mp4"), None, &opts).unwrap();
         let joined = plan.args.join(" ");
-        assert!(joined.contains("format=yuva420p"), "overlay must keep alpha");
+        assert!(
+            joined.contains("format=yuva420p"),
+            "overlay must keep alpha"
+        );
         assert!(joined.contains("colorchannelmixer=aa=0.8"));
         assert!(
             joined.contains("setpts=PTS+2.000000/TB"),
@@ -1857,7 +2018,10 @@ mod tests {
         assert!(!plan.gpu_resident);
         assert!(joined.contains("color=c=black:s=3840x2160:r=30"));
         assert!(joined.contains("/tmp/podcast.wav"));
-        assert_eq!(plan.expected_duration_ticks, cutpilot_core::ticks_from_secs(4.0));
+        assert_eq!(
+            plan.expected_duration_ticks,
+            cutpilot_core::ticks_from_secs(4.0)
+        );
     }
 
     #[test]
@@ -1879,7 +2043,10 @@ mod tests {
         let plan = build_export_plan(&p, Path::new("/tmp/720p.mp4"), None, &opts).unwrap();
         assert_eq!((plan.width, plan.height), (1280, 720));
         let joined = plan.args.join(" ");
-        assert!(joined.contains("scale=1280:720"), "expected 720p scale: {joined}");
+        assert!(
+            joined.contains("scale=1280:720"),
+            "expected 720p scale: {joined}"
+        );
 
         // Height-only override preserves aspect ratio (4K 16:9 -> 1920x1080).
         let (w, h) = resolve_export_dimensions(&p, None, Some(1080)).unwrap();
@@ -1938,7 +2105,10 @@ mod tests {
             cutpilot_core::ticks_from_secs(4.0)
         );
         let joined = plan.args.join(" ");
-        assert!(joined.contains("setpts=(PTS-STARTPTS)/2.000000"), "{joined}");
+        assert!(
+            joined.contains("setpts=(PTS-STARTPTS)/2.000000"),
+            "{joined}"
+        );
         assert!(joined.contains("atempo=2.000000"), "{joined}");
         assert!(joined.contains("crop=w="), "{joined}");
         assert!(joined.contains("hflip"), "{joined}");
@@ -1955,5 +2125,121 @@ mod tests {
         assert_eq!(atempo_chain(2.0), "atempo=2.000000");
         assert_eq!(atempo_chain(4.0), "atempo=2.0,atempo=2.000000");
         assert_eq!(atempo_chain(0.25), "atempo=0.5,atempo=0.500000");
+    }
+
+    #[test]
+    fn many_clips_disable_nvdec_to_avoid_vram_oom_while_keeping_nvenc() {
+        let mut p = Project::new("many", ProjectSettings::default()); // 3840x2160
+        let mut a = asset("hevc4k", 10.0, false);
+        if let Some(probe) = &mut a.probe {
+            probe.width = 3840;
+            probe.height = 2160;
+            probe.video_codec = Some("hevc".into());
+        }
+        let aid = a.id;
+        p.assets.push(a);
+        for i in 0..30 {
+            p.clips.push(base_clip(&p, aid, i, 1));
+        }
+
+        let opts = ExportOptions {
+            use_nvenc: Some(true),
+            hwaccel: None,
+            gpu_resident: None,
+            available_vram_mb: Some(16_384),
+            ..Default::default()
+        };
+        let plan = build_export_plan(&p, Path::new("/tmp/many.mp4"), None, &opts).unwrap();
+        let joined = plan.args.join(" ");
+        assert!(!plan.uses_hwaccel, "NVDEC must be disabled for 30 clips");
+        assert!(!plan.gpu_resident);
+        assert!(!joined.contains("-hwaccel cuda"));
+        assert!(!joined.contains("-init_hw_device"));
+        assert!(joined.contains("h264_nvenc"));
+        assert!(joined.contains("-threads:v 4"));
+
+        // 45 clips drops per-input decode threads further to cap host RAM.
+        for i in 30..45 {
+            p.clips.push(base_clip(&p, aid, i, 1));
+        }
+        let plan45 = build_export_plan(&p, Path::new("/tmp/many45.mp4"), None, &opts).unwrap();
+        assert!(plan45.args.join(" ").contains("-threads:v 2"));
+    }
+
+    #[test]
+    fn vram_budget_disables_nvdec_when_4k_hevc_exceeds_headroom_but_keeps_small_1080p_gpu_resident()
+    {
+        // 4 x 4K HEVC clips (~3,400 MiB estimate) > 65% of (4096 - 1500) = 1,687 MiB.
+        let mut p4k = Project::new("4k_budget", ProjectSettings::default());
+        let mut a4k = asset("hevc4k", 10.0, false);
+        if let Some(probe) = &mut a4k.probe {
+            probe.width = 3840;
+            probe.height = 2160;
+            probe.video_codec = Some("hevc".into());
+        }
+        let id4k = a4k.id;
+        p4k.assets.push(a4k);
+        for i in 0..4 {
+            p4k.clips.push(base_clip(&p4k, id4k, i, 1));
+        }
+        let opts_4gb = ExportOptions {
+            use_nvenc: Some(true),
+            hwaccel: None,
+            gpu_resident: Some(true),
+            available_vram_mb: Some(4_096),
+            ..Default::default()
+        };
+        let plan4k = build_export_plan(&p4k, Path::new("/tmp/4k.mp4"), None, &opts_4gb).unwrap();
+        assert!(!plan4k.uses_hwaccel);
+        assert!(!plan4k.gpu_resident);
+        assert!(plan4k.args.join(" ").contains("h264_nvenc"));
+
+        // 2 x 1080p H.264 clips (~224 MiB estimate) easily fit in 4 GiB VRAM.
+        let mut p1080 = Project::new(
+            "1080_budget",
+            ProjectSettings {
+                width: 1920,
+                height: 1080,
+                fps: Fps::from_int(30),
+                audio_sample_rate: 48_000,
+            },
+        );
+        let a1080 = asset("h264_1080", 10.0, false);
+        let id1080 = a1080.id;
+        p1080.assets.push(a1080);
+        for i in 0..2 {
+            p1080.clips.push(base_clip(&p1080, id1080, i, 1));
+        }
+        let plan1080 =
+            build_export_plan(&p1080, Path::new("/tmp/1080.mp4"), None, &opts_4gb).unwrap();
+        assert!(plan1080.uses_hwaccel);
+        assert!(plan1080.gpu_resident);
+    }
+
+    #[test]
+    fn audio_track_video_asset_uses_vn_to_skip_video_decode() {
+        let mut p = Project::new("vn", ProjectSettings::default());
+        let a1 = asset("cam", 10.0, true);
+        let aid = a1.id;
+        p.assets.push(a1);
+        let grp = Uuid::new_v4();
+        let mut v = base_clip(&p, aid, 0, 5);
+        v.link_group = Some(grp);
+        let mut a = base_clip(&p, aid, 0, 5);
+        a.track_id = p.tracks[1].id;
+        a.link_group = Some(grp);
+        p.clips.extend([v, a]);
+
+        let opts = ExportOptions {
+            use_nvenc: Some(false),
+            hwaccel: Some(false),
+            ..Default::default()
+        };
+        let plan = build_export_plan(&p, Path::new("/tmp/vn.mp4"), None, &opts).unwrap();
+        let joined = plan.args.join(" ");
+        assert!(
+            joined.contains("-vn -ss 0 -t 5.000000 -i /tmp/cam.mp4"),
+            "audio-track input should pass -vn: {joined}"
+        );
     }
 }

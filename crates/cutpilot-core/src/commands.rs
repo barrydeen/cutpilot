@@ -12,7 +12,6 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use uuid::Uuid;
 
-
 /// Inclusive-exclusive timeline range in ticks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TimeRange {
@@ -41,9 +40,13 @@ pub enum Command {
         fps_den: Option<u32>,
     },
     /// Open a project directory or `project.json` file.
-    OpenProject { path: PathBuf },
+    OpenProject {
+        path: PathBuf,
+    },
     /// Write the project to disk. `path` re-homes the project when provided.
-    SaveProject { path: Option<PathBuf> },
+    SaveProject {
+        path: Option<PathBuf>,
+    },
     CloseProject {},
     /// Change canvas/fps/name settings.
     UpdateProjectSettings {
@@ -67,9 +70,13 @@ pub enum Command {
         path: PathBuf,
         auto_place: Option<bool>,
     },
-    RemoveAsset { asset_id: Uuid },
+    RemoveAsset {
+        asset_id: Uuid,
+    },
     MediaList {},
-    ProbeMedia { asset_id: Uuid },
+    ProbeMedia {
+        asset_id: Uuid,
+    },
     /// Silence analysis for the asset's audio. Returns ranges in ticks.
     DetectSilence {
         asset_id: Uuid,
@@ -84,9 +91,15 @@ pub enum Command {
         max_width: Option<u32>,
     },
     /// Contact sheet of evenly spaced frames. Returns an image payload.
-    ContactSheet { asset_id: Uuid, count: Option<u32> },
+    ContactSheet {
+        asset_id: Uuid,
+        count: Option<u32>,
+    },
     /// Min/max audio peaks. Returns normalized buckets.
-    Waveform { asset_id: Uuid, buckets: Option<u32> },
+    Waveform {
+        asset_id: Uuid,
+        buckets: Option<u32>,
+    },
     /// Extract a timestamped speech transcript from an asset's audio using
     /// embedded Whisper (`whisper.cpp`). Runs as a background job (or blocks
     /// until complete when `wait: true`).
@@ -168,8 +181,13 @@ pub enum Command {
         locked: Option<bool>,
         volume: Option<f32>,
     },
-    MoveTrack { track_id: Uuid, to_index: u32 },
-    RemoveTrack { track_id: Uuid },
+    MoveTrack {
+        track_id: Uuid,
+        to_index: u32,
+    },
+    RemoveTrack {
+        track_id: Uuid,
+    },
 
     // ---- clips ----
     InsertClip {
@@ -192,8 +210,13 @@ pub enum Command {
         source_out: Option<Ticks>,
     },
     /// Cut a clip (and its linked partner) at a timeline position.
-    SplitClip { clip_id: Uuid, at: Ticks },
-    RemoveClip { clip_id: Uuid },
+    SplitClip {
+        clip_id: Uuid,
+        at: Ticks,
+    },
+    RemoveClip {
+        clip_id: Uuid,
+    },
     UpdateClip {
         clip_id: Uuid,
         volume: Option<f32>,
@@ -268,24 +291,36 @@ pub enum Command {
         transition_kind: Option<TransitionKind>,
         color: Option<String>,
     },
-    RemoveTransition { transition_id: Uuid },
+    RemoveTransition {
+        transition_id: Uuid,
+    },
 
     // ---- captions ----
-    SetCaptionStyle { style: CaptionStyle },
-    AddCaption { start: Ticks, end: Ticks, text: String },
+    SetCaptionStyle {
+        style: CaptionStyle,
+    },
+    AddCaption {
+        start: Ticks,
+        end: Ticks,
+        text: String,
+    },
     UpdateCaption {
         caption_id: Uuid,
         start: Option<Ticks>,
         end: Option<Ticks>,
         text: Option<String>,
     },
-    RemoveCaption { caption_id: Uuid },
+    RemoveCaption {
+        caption_id: Uuid,
+    },
     /// Import SRT/VTT into the caption track.
     ImportCaptions {
         path: PathBuf,
         offset_ticks: Option<Ticks>,
     },
-    ExportCaptions { path: PathBuf },
+    ExportCaptions {
+        path: PathBuf,
+    },
 
     // ---- HyperFrames ----
     /// Write a managed HyperFrames composition and render it via the
@@ -305,18 +340,33 @@ pub enum Command {
         wait: Option<bool>,
     },
     #[serde(rename = "update_hyperframes_source")]
-    UpdateHyperFramesSource { asset_id: Uuid, html: String },
+    UpdateHyperFramesSource {
+        asset_id: Uuid,
+        html: String,
+    },
     /// Re-render a managed composition. Inserting uses `clip_insert`.
     #[serde(rename = "render_hyperframes")]
-    RenderHyperFrames { asset_id: Uuid, wait: Option<bool> },
+    RenderHyperFrames {
+        asset_id: Uuid,
+        wait: Option<bool>,
+    },
 
     // ---- preview / editor state ----
-    SetPlayhead { ticks: Ticks },
-    SetSelection { selection: Vec<Selection> },
-    SetZoom { pixels_per_second: f32 },
+    SetPlayhead {
+        ticks: Ticks,
+    },
+    SetSelection {
+        selection: Vec<Selection>,
+    },
+    SetZoom {
+        pixels_per_second: f32,
+    },
     GetEditorState {},
     /// Composite preview frame at a tick, returned as a JPEG image payload.
-    PreviewFrame { ticks: Option<Ticks>, max_width: Option<u32> },
+    PreviewFrame {
+        ticks: Option<Ticks>,
+        max_width: Option<u32>,
+    },
 
     // ---- render / jobs ----
     StartRender {
@@ -336,8 +386,12 @@ pub enum Command {
         #[serde(default)]
         height: Option<u32>,
     },
-    CancelJob { job_id: Uuid },
-    GetJob { job_id: Uuid },
+    CancelJob {
+        job_id: Uuid,
+    },
+    GetJob {
+        job_id: Uuid,
+    },
     ListJobs {},
 
     // ---- system / history ----
@@ -447,6 +501,7 @@ impl Command {
                 | TrimClip { .. }
                 | SplitClip { .. }
                 | RemoveClip { .. }
+                | RemoveAsset { .. }
                 | UpdateClip { .. }
                 | SetClipMotion { .. }
                 | SetClipSpeed { .. }
@@ -582,7 +637,12 @@ pub struct BinaryPayload {
 }
 
 impl Outcome {
-    pub fn new(revision: u64, kind: &str, data: serde_json::Value, message: impl Into<String>) -> Self {
+    pub fn new(
+        revision: u64,
+        kind: &str,
+        data: serde_json::Value,
+        message: impl Into<String>,
+    ) -> Self {
         Self {
             revision,
             kind: kind.to_string(),
@@ -603,9 +663,7 @@ impl Outcome {
 
 /// Validate a `#RRGGBB` color string (used by captions and transitions).
 pub fn validate_hex_color(s: &str) -> Result<(), String> {
-    let valid = s.len() == 7
-        && s.starts_with('#')
-        && s[1..].bytes().all(|b| b.is_ascii_hexdigit());
+    let valid = s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit());
     if valid {
         Ok(())
     } else {
@@ -644,7 +702,9 @@ mod tests {
                 fps_num: None,
                 fps_den: None,
             },
-            OpenProject { path: "/tmp/p".into() },
+            OpenProject {
+                path: "/tmp/p".into(),
+            },
             SaveProject { path: None },
             CloseProject {},
             UpdateProjectSettings {
@@ -674,8 +734,14 @@ mod tests {
                 at_secs: Some(0.0),
                 max_width: Some(960),
             },
-            ContactSheet { asset_id: id, count: Some(8) },
-            Waveform { asset_id: id, buckets: Some(512) },
+            ContactSheet {
+                asset_id: id,
+                count: Some(8),
+            },
+            Waveform {
+                asset_id: id,
+                buckets: Some(512),
+            },
             TranscribeMedia {
                 asset_id: id,
                 model: Some("base.en".into()),
@@ -717,7 +783,10 @@ mod tests {
                 locked: None,
                 volume: Some(1.0),
             },
-            MoveTrack { track_id: id, to_index: 0 },
+            MoveTrack {
+                track_id: id,
+                to_index: 0,
+            },
             RemoveTrack { track_id: id },
             InsertClip {
                 asset_id: id,
@@ -809,7 +878,9 @@ mod tests {
                 path: "/tmp/c.srt".into(),
                 offset_ticks: None,
             },
-            ExportCaptions { path: "/tmp/c.srt".into() },
+            ExportCaptions {
+                path: "/tmp/c.srt".into(),
+            },
             CreateHyperFrames {
                 name: "intro".into(),
                 html: "<div></div>".into(),
@@ -825,14 +896,22 @@ mod tests {
                 asset_id: id,
                 html: "<div></div>".into(),
             },
-            RenderHyperFrames { asset_id: id, wait: Some(false) },
+            RenderHyperFrames {
+                asset_id: id,
+                wait: Some(false),
+            },
             SetPlayhead { ticks: 0 },
-            SetSelection { selection: Vec::new() },
+            SetSelection {
+                selection: Vec::new(),
+            },
             SetZoom {
                 pixels_per_second: 80.0,
             },
             GetEditorState {},
-            PreviewFrame { ticks: Some(0), max_width: Some(960) },
+            PreviewFrame {
+                ticks: Some(0),
+                max_width: Some(960),
+            },
             StartRender {
                 output_path: None,
                 video_bitrate_mbps: None,

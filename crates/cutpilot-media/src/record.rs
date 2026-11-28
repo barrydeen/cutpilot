@@ -440,11 +440,11 @@ impl StudioInputDsp {
             channels: ch,
             studio_voice,
             lim_env: 0.0,
-            lim_attack: (-1.0 / (0.001 * sr)).exp(),    // 1 ms fast catch
-            lim_release: (-1.0 / (0.065 * sr)).exp(),   // 65 ms smooth release
+            lim_attack: (-1.0 / (0.001 * sr)).exp(), // 1 ms fast catch
+            lim_release: (-1.0 / (0.065 * sr)).exp(), // 65 ms smooth release
             auto_gain: 1.0,
-            auto_attack: (-1.0 / (0.015 * sr)).exp(),   // 15 ms duck on hot mic
-            auto_release: (-1.0 / (0.600 * sr)).exp(),  // 600 ms gentle recovery
+            auto_attack: (-1.0 / (0.015 * sr)).exp(), // 15 ms duck on hot mic
+            auto_release: (-1.0 / (0.600 * sr)).exp(), // 600 ms gentle recovery
         }
     }
 
@@ -466,7 +466,11 @@ impl StudioInputDsp {
 
         // Soft-knee limiter ceiling: -1.5 dBFS (0.84) when Studio Voice is ON,
         // or gentle safety ceiling -0.5 dBFS (0.94) when Studio Voice is OFF.
-        let ceiling = if self.studio_voice { 0.84_f32 } else { 0.94_f32 };
+        let ceiling = if self.studio_voice {
+            0.84_f32
+        } else {
+            0.94_f32
+        };
         let auto_target = 0.52_f32; // ~ -5.7 dBFS sweet spot for hot mics
 
         for frame in samples.chunks_exact(self.channels) {
@@ -576,13 +580,7 @@ pub fn polish_voiceover_wav(wav_path: &Path, sample_rate: u32, channels: u16) ->
     }
     let tmp_out = wav_path.with_extension("polished.wav");
     let status = Command::new("ffmpeg")
-        .args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-y",
-            "-i",
-        ])
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
         .arg(wav_path)
         .args([
             "-af",
@@ -738,14 +736,49 @@ pub fn build_capture_candidates(
         };
 
         if is_alsa_dev {
-            out.push(("arecord", "arecord", arecord_s16_args(), CaptureSampleFormat::S16Le));
-            out.push(("ffmpeg-alsa", "ffmpeg", ffmpeg_alsa_f32_args(), CaptureSampleFormat::F32Le));
+            out.push((
+                "arecord",
+                "arecord",
+                arecord_s16_args(),
+                CaptureSampleFormat::S16Le,
+            ));
+            out.push((
+                "ffmpeg-alsa",
+                "ffmpeg",
+                ffmpeg_alsa_f32_args(),
+                CaptureSampleFormat::F32Le,
+            ));
         } else {
-            out.push(("parecord", "parecord", parecord_f32_args(), CaptureSampleFormat::F32Le));
-            out.push(("pw-record", "pw-record", pw_record_f32_args(), CaptureSampleFormat::F32Le));
-            out.push(("arecord", "arecord", arecord_s16_args(), CaptureSampleFormat::S16Le));
-            out.push(("ffmpeg-pulse", "ffmpeg", ffmpeg_pulse_f32_args(), CaptureSampleFormat::F32Le));
-            out.push(("ffmpeg-alsa", "ffmpeg", ffmpeg_alsa_f32_args(), CaptureSampleFormat::F32Le));
+            out.push((
+                "parecord",
+                "parecord",
+                parecord_f32_args(),
+                CaptureSampleFormat::F32Le,
+            ));
+            out.push((
+                "pw-record",
+                "pw-record",
+                pw_record_f32_args(),
+                CaptureSampleFormat::F32Le,
+            ));
+            out.push((
+                "arecord",
+                "arecord",
+                arecord_s16_args(),
+                CaptureSampleFormat::S16Le,
+            ));
+            out.push((
+                "ffmpeg-pulse",
+                "ffmpeg",
+                ffmpeg_pulse_f32_args(),
+                CaptureSampleFormat::F32Le,
+            ));
+            out.push((
+                "ffmpeg-alsa",
+                "ffmpeg",
+                ffmpeg_alsa_f32_args(),
+                CaptureSampleFormat::F32Le,
+            ));
         }
     }
 
@@ -966,10 +999,7 @@ impl RecordingSession {
 
     /// Snapshot current VU levels and elapsed duration.
     pub fn metrics(&self) -> LiveMetrics {
-        self.metrics
-            .lock()
-            .map(|m| m.clone())
-            .unwrap_or_default()
+        self.metrics.lock().map(|m| m.clone()).unwrap_or_default()
     }
 
     /// Stop recording, finalize the WAV header, optionally run Studio Voice
@@ -982,11 +1012,7 @@ impl RecordingSession {
             Some(handle) => match handle.join() {
                 Ok(Ok(frames)) => frames,
                 Ok(Err(msg)) => return Err(MediaError::BadData(msg)),
-                Err(_) => {
-                    return Err(MediaError::BadData(
-                        "audio capture worker panicked".into(),
-                    ))
-                }
+                Err(_) => return Err(MediaError::BadData("audio capture worker panicked".into())),
             },
             None => 0,
         };

@@ -32,12 +32,7 @@ pub fn detect_silence(
     opts: &SilenceOptions,
 ) -> Result<Vec<TimeRange>, String> {
     let output = Command::new("ffmpeg")
-        .args([
-            "-hide_banner",
-            "-nostats",
-            "-vn",
-            "-i",
-        ])
+        .args(["-hide_banner", "-nostats", "-vn", "-i"])
         .arg(path)
         .arg("-af")
         .arg(format!(
@@ -166,10 +161,7 @@ mod tests {
         let merged = apply_padding(ranges, 0.75, dur);
         assert_eq!(merged.len(), 1);
         // 2s - 0.75s padding = 1.25s; 6s + 0.75s = 6.75s.
-        assert_eq!(
-            merged[0].start,
-            TICKS_PER_SEC + TICKS_PER_SEC / 4
-        );
+        assert_eq!(merged[0].start, TICKS_PER_SEC + TICKS_PER_SEC / 4);
         assert_eq!(merged[0].end, (TICKS_PER_SEC * 6) + (TICKS_PER_SEC * 3 / 4));
     }
 }

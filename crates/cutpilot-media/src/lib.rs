@@ -68,7 +68,8 @@ pub fn fmt_secs(secs: f64) -> String {
 
 /// Convert `#RRGGBB` to ffmpeg's `0xRRGGBB`.
 pub fn hex_to_ffmpeg_color(hex: &str) -> Result<String, MediaError> {
-    let ok = hex.len() == 7 && hex.starts_with('#') && hex[1..].bytes().all(|b| b.is_ascii_hexdigit());
+    let ok =
+        hex.len() == 7 && hex.starts_with('#') && hex[1..].bytes().all(|b| b.is_ascii_hexdigit());
     if !ok {
         return Err(MediaError::BadData(format!(
             "invalid color `{hex}`: expected #RRGGBB"

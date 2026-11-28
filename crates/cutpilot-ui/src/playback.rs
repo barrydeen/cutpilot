@@ -11,9 +11,9 @@
 //!    video decoder + one streaming audio decoder feeding `cpal`, synchronized
 //!    to wall clock, dropping late frames if needed so A/V stays locked.
 
-use eframe::egui;
 use cutpilot_core::{AssetKind, Project, Ticks, TrackKind, TICKS_PER_SEC};
 use cutpilot_media::frames::{self, AudioStreamDecoder, RgbaFrame, VideoStreamDecoder};
+use eframe::egui;
 use std::collections::{HashMap, VecDeque};
 use std::io::Write;
 use std::path::PathBuf;
@@ -49,7 +49,11 @@ struct ScrubRequest {
 }
 
 enum DecodeResult {
-    ScrubFrame { key: u64, exact: bool, frame: RgbaFrame },
+    ScrubFrame {
+        key: u64,
+        exact: bool,
+        frame: RgbaFrame,
+    },
 }
 
 /// Active streaming playback state.
@@ -92,35 +96,33 @@ impl PlaybackEngine {
 
         let slot_worker = scrub_slot.clone();
         let repaint_ctx = ctx;
-        std::thread::spawn(move || {
-            loop {
-                let req = {
-                    let (lock, cvar) = &*slot_worker;
-                    let mut guard = match lock.lock() {
-                        Ok(g) => g,
-                        Err(_) => break,
-                    };
-                    while guard.is_none() {
-                        guard = match cvar.wait(guard) {
-                            Ok(g) => g,
-                            Err(_) => return,
-                        };
-                    }
-                    guard.take().unwrap()
+        std::thread::spawn(move || loop {
+            let req = {
+                let (lock, cvar) = &*slot_worker;
+                let mut guard = match lock.lock() {
+                    Ok(g) => g,
+                    Err(_) => break,
                 };
-                let frame = decode_layers(&req);
-                if tx
-                    .send(DecodeResult::ScrubFrame {
-                        key: req.key,
-                        exact: !req.fast_seek,
-                        frame,
-                    })
-                    .is_err()
-                {
-                    break;
+                while guard.is_none() {
+                    guard = match cvar.wait(guard) {
+                        Ok(g) => g,
+                        Err(_) => return,
+                    };
                 }
-                repaint_ctx.request_repaint();
+                guard.take().unwrap()
+            };
+            let frame = decode_layers(&req);
+            if tx
+                .send(DecodeResult::ScrubFrame {
+                    key: req.key,
+                    exact: !req.fast_seek,
+                    frame,
+                })
+                .is_err()
+            {
+                break;
             }
+            repaint_ctx.request_repaint();
         });
 
         Self {
@@ -307,8 +309,7 @@ impl PlaybackEngine {
                 asset.path.clone()
             };
             let tl_delta = (quantized_ticks - clip.timeline_start).max(0);
-            let local_ticks =
-                clip.source_in + clip.source_offset_for_timeline_delta(tl_delta);
+            let local_ticks = clip.source_in + clip.source_offset_for_timeline_delta(tl_delta);
             let seek_secs = if asset.kind == AssetKind::Image {
                 0.0
             } else {
@@ -323,14 +324,7 @@ impl PlaybackEngine {
             let sy = ph as f64 / project.settings.height.max(1) as f64;
 
             let (sw, sh, px, py, opacity, hwaccel) = if is_base {
-                (
-                    pw,
-                    ph,
-                    0,
-                    0,
-                    1.0,
-                    asset.kind == AssetKind::Video,
-                )
+                (pw, ph, 0, 0, 1.0, asset.kind == AssetKind::Video)
             } else {
                 let ow = ((aw as f64 * clip.scale as f64 * sx).round() as u32).max(2) & !1;
                 let oh = ((ah as f64 * clip.scale as f64 * sy).round() as u32).max(2) & !1;
@@ -343,15 +337,7 @@ impl PlaybackEngine {
                     false,
                 )
             };
-            let vf = frames::build_clip_preview_vf(
-                clip,
-                sw,
-                sh,
-                sx,
-                sy,
-                quantized_ticks,
-                is_base,
-            );
+            let vf = frames::build_clip_preview_vf(clip, sw, sh, sx, sy, quantized_ticks, is_base);
             clip.id.hash(&mut hasher);
             path.hash(&mut hasher);
             local_ticks.hash(&mut hasher);
@@ -445,11 +431,7 @@ fn preview_dims(project: &Project) -> (u32, u32) {
     }
 }
 
-fn upload_texture(
-    ctx: &egui::Context,
-    slot: &mut Option<egui::TextureHandle>,
-    frame: &RgbaFrame,
-) {
+fn upload_texture(ctx: &egui::Context, slot: &mut Option<egui::TextureHandle>, frame: &RgbaFrame) {
     let image = egui::ColorImage::from_rgba_unmultiplied(
         [frame.width as usize, frame.height as usize],
         &frame.bytes,
@@ -459,11 +441,7 @@ fn upload_texture(
             handle.set(image, egui::TextureOptions::LINEAR);
         }
         _ => {
-            *slot = Some(ctx.load_texture(
-                "cutpilot-preview",
-                image,
-                egui::TextureOptions::LINEAR,
-            ));
+            *slot = Some(ctx.load_texture("cutpilot-preview", image, egui::TextureOptions::LINEAR));
         }
     }
 }
@@ -495,7 +473,13 @@ fn decode_layers(req: &ScrubRequest) -> RgbaFrame {
         ) else {
             continue;
         };
-        frames::paste_rgba(&mut canvas, &over, layer.paste_x, layer.paste_y, layer.opacity);
+        frames::paste_rgba(
+            &mut canvas,
+            &over,
+            layer.paste_x,
+            layer.paste_y,
+            layer.opacity,
+        );
     }
     canvas
 }
@@ -886,7 +870,9 @@ fn video_playback_loop(
                             frame_opt = Some(f);
                             decoded_ticks += frame_ticks;
                             current_now = start_ticks
-                                + cutpilot_core::ticks_from_secs(started_at.elapsed().as_secs_f64());
+                                + cutpilot_core::ticks_from_secs(
+                                    started_at.elapsed().as_secs_f64(),
+                                );
                         }
                         None => {
                             frame_opt = None;
@@ -1103,7 +1089,10 @@ fn spawn_audio_sink() -> Option<Child> {
                 "-",
             ],
         ),
-        ("aplay", &["-q", "-f", "FLOAT_LE", "-r", "48000", "-c", "2", "-"]),
+        (
+            "aplay",
+            &["-q", "-f", "FLOAT_LE", "-r", "48000", "-c", "2", "-"],
+        ),
         (
             "ffplay",
             &[
@@ -1236,8 +1225,7 @@ fn audio_playback_loop(
                         let has_fades = seg.fade_in_ticks > 0 || seg.fade_out_ticks > 0;
                         for j in 0..read_frames {
                             let gain = if has_fades {
-                                let t_frame =
-                                    block_start + (f0 + j) as i64 * TICKS_PER_AUDIO_FRAME;
+                                let t_frame = block_start + (f0 + j) as i64 * TICKS_PER_AUDIO_FRAME;
                                 segment_fade_gain(t_frame, seg)
                             } else {
                                 1.0

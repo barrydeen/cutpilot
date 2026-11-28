@@ -5,7 +5,8 @@ use cutpilot_core::{CaptionStyle, Ticks, TICKS_PER_SEC};
 
 /// Convert `#RRGGBB` to ASS `&HAABBGGRR` (alpha 00 = opaque).
 pub fn hex_to_ass_color(hex: &str) -> Result<String, String> {
-    let ok = hex.len() == 7 && hex.starts_with('#') && hex[1..].bytes().all(|b| b.is_ascii_hexdigit());
+    let ok =
+        hex.len() == 7 && hex.starts_with('#') && hex[1..].bytes().all(|b| b.is_ascii_hexdigit());
     if !ok {
         return Err(format!("invalid color `{hex}`: expected #RRGGBB"));
     }

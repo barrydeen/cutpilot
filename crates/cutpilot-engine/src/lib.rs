@@ -14,8 +14,8 @@ pub mod jobs;
 pub mod preview;
 pub mod project_io;
 
+pub use cutpilot_core::{Command, Outcome};
 pub use engine::{Engine, LiveRecordingSnapshot, RecordingMonitor};
 pub use error::EngineError;
 pub use ipc::{IpcLogEntry, IpcServer, IpcStats};
 pub use jobs::{ActiveJobSnapshot, JobInfo, JobRegistry, JobState};
-pub use cutpilot_core::{Command, Outcome};

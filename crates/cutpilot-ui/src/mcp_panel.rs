@@ -4,8 +4,8 @@
 //! CutPilot a 5-second copy/click experience — and shows live agent activity
 //! flowing over the local IPC bridge directly into the open UI timeline.
 
-use eframe::egui;
 use cutpilot_engine::IpcStats;
+use eframe::egui;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -68,7 +68,9 @@ impl McpPanelState {
 
         if ui
             .add(btn)
-            .on_hover_text("Connect Claude Code, Cursor, Codex, or any MCP agent to edit this timeline live")
+            .on_hover_text(
+                "Connect Claude Code, Cursor, Codex, or any MCP agent to edit this timeline live",
+            )
             .clicked()
         {
             self.open = !self.open;

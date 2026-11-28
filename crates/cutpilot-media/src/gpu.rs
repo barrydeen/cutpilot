@@ -11,6 +11,7 @@ use std::sync::OnceLock;
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct GpuCapabilities {
     pub gpu_name: Option<String>,
+    pub vram_total_mb: Option<u64>,
     pub nvenc_h264: bool,
     pub nvenc_hevc: bool,
     pub nvenc_av1: bool,
@@ -25,6 +26,11 @@ pub fn capabilities() -> &'static GpuCapabilities {
     CAPS.get_or_init(probe_capabilities)
 }
 
+/// Query currently free GPU VRAM in MiB via `nvidia-smi` (uncached).
+pub fn free_vram_mb() -> Option<u64> {
+    query_nvidia_smi_mb("memory.free")
+}
+
 /// True when a codec is well-supported by NVIDIA NVDEC hardware decoding.
 pub fn nvdec_supported_codec(codec: Option<&str>) -> bool {
     matches!(
@@ -35,6 +41,7 @@ pub fn nvdec_supported_codec(codec: Option<&str>) -> bool {
 
 fn probe_capabilities() -> GpuCapabilities {
     let gpu_name = detect_gpu_name();
+    let vram_total_mb = query_nvidia_smi_mb("memory.total");
     let encoders = ffmpeg_stdout(&["-hide_banner", "-encoders"]).unwrap_or_default();
     let filters = ffmpeg_stdout(&["-hide_banner", "-filters"]).unwrap_or_default();
 
@@ -54,12 +61,32 @@ fn probe_capabilities() -> GpuCapabilities {
 
     GpuCapabilities {
         gpu_name,
+        vram_total_mb,
         nvenc_h264,
         nvenc_hevc,
         nvenc_av1,
         cuda_filters,
         nvdec,
     }
+}
+
+fn query_nvidia_smi_mb(field: &str) -> Option<u64> {
+    let query = format!("--query-gpu={field}");
+    let output = Command::new("nvidia-smi")
+        .args([&query, "--format=csv,noheader,nounits"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_vram_mb(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn parse_vram_mb(raw: &str) -> Option<u64> {
+    let first = raw.lines().map(str::trim).find(|l| !l.is_empty())?;
+    first.parse::<u64>().ok()
 }
 
 fn detect_gpu_name() -> Option<String> {
@@ -157,5 +184,13 @@ mod tests {
         assert!(nvdec_supported_codec(Some("hevc")));
         assert!(!nvdec_supported_codec(Some("prores")));
         assert!(!nvdec_supported_codec(None));
+    }
+
+    #[test]
+    fn parses_nvidia_smi_vram_mb() {
+        assert_eq!(parse_vram_mb("16384\n"), Some(16384));
+        assert_eq!(parse_vram_mb(" 8192 \n4096\n"), Some(8192));
+        assert_eq!(parse_vram_mb("[N/A]\n"), None);
+        assert_eq!(parse_vram_mb(""), None);
     }
 }

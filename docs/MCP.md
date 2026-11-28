@@ -208,11 +208,14 @@ clip's start (fade in) or end (fade out) and a duration. Find cut points via
   `video_bitrate_mbps`.
 - Optional `codec`: `"h264"` (default), `"hevc"`, or `"av1"`.
 - Optional `preset`: `"fast"`, `"balanced"` (default), or `"quality"`.
-- On NVIDIA GPUs, cut-only timelines use a **zero-copy GPU-resident CUDA
-  pipeline** (`-hwaccel cuda -hwaccel_output_format cuda` → `scale_cuda` /
+- On NVIDIA GPUs, short cut-only timelines that fit within the GPU VRAM
+  budget use a **zero-copy GPU-resident CUDA pipeline** (`-hwaccel cuda -hwaccel_output_format cuda` → `scale_cuda` /
   `pad_cuda` → `h264_nvenc` / `hevc_nvenc`); timelines with transitions,
-  overlays, or burned-in captions use NVDEC + NVENC; on failure the engine
-  cascades cleanly and reports `fallback_used` if software x264 was needed.
+  overlays, or burned-in captions use NVDEC + NVENC when within the VRAM
+  budget, while multi-clip timelines exceeding the VRAM budget automatically
+  decode on CPU and encode with NVENC to avoid CUDA out-of-memory failures. On
+  failure, the engine cascades NVDEC → CPU-decode + NVENC → software x264 and
+  reports `fallback_used` if software x264 was needed.
 - Base-track gaps collapse on export (concat is sequential). Use
   `remove_ranges` or insert a transition screen to fill intentional gaps.
 - The engine ffprobes the finished file (duration within 250 ms, expected

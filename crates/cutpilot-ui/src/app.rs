@@ -16,11 +16,11 @@ use crate::media_cache::{MediaCache, ProxyState};
 use crate::playback::PlaybackEngine;
 use crate::recorder_panel::{self, RecorderPanelState, RecorderUiAction};
 use crate::timeline::{self, TimelineState, TimelineTool};
-use eframe::egui;
 use cutpilot_core::{AssetKind, Command, Project, Selection, Ticks, TrackKind, TICKS_PER_SEC};
 use cutpilot_engine::{
     Engine, IpcServer, IpcStats, JobRegistry, LiveRecordingSnapshot, RecordingMonitor,
 };
+use eframe::egui;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
@@ -355,10 +355,7 @@ impl CutPilotApp {
                 let already = engine
                     .lock()
                     .ok()
-                    .and_then(|g| {
-                        g.project()
-                            .map(|p| p.assets.iter().any(|a| a.path == path))
-                    })
+                    .and_then(|g| g.project().map(|p| p.assets.iter().any(|a| a.path == path)))
                     .unwrap_or(false);
                 if already {
                     let name = path
@@ -388,13 +385,15 @@ impl CutPilotApp {
                         let msg = match kind {
                             "audio" => format!("Imported audio {name} onto audio track"),
                             "image" => format!("Imported image {name}"),
-                            _ => format!(
-                                "Imported {name} (building GPU edit proxy in background…)"
-                            ),
+                            _ => {
+                                format!("Imported {name} (building GPU edit proxy in background…)")
+                            }
                         };
                         report_to(&status, msg);
                     }
-                    Err(e) => report_to(&status, format!("import failed ({}): {e}", path.display())),
+                    Err(e) => {
+                        report_to(&status, format!("import failed ({}): {e}", path.display()))
+                    }
                 }
                 ctx.request_repaint();
             }
@@ -520,19 +519,21 @@ impl CutPilotApp {
                 .map(|c| c.id),
             _ => None,
         });
-        let target = selected_under.or_else(|| {
-            project
-                .base_video_track()
-                .and_then(|t| project.clip_at(&t.id, playhead))
-                .filter(|c| playhead > c.timeline_start && playhead < c.timeline_end())
-                .map(|c| c.id)
-        }).or_else(|| {
-            project
-                .clips
-                .iter()
-                .find(|c| playhead > c.timeline_start && playhead < c.timeline_end())
-                .map(|c| c.id)
-        });
+        let target = selected_under
+            .or_else(|| {
+                project
+                    .base_video_track()
+                    .and_then(|t| project.clip_at(&t.id, playhead))
+                    .filter(|c| playhead > c.timeline_start && playhead < c.timeline_end())
+                    .map(|c| c.id)
+            })
+            .or_else(|| {
+                project
+                    .clips
+                    .iter()
+                    .find(|c| playhead > c.timeline_start && playhead < c.timeline_end())
+                    .map(|c| c.id)
+            });
 
         if let Some(clip_id) = target {
             self.exec(Command::SplitClip {
@@ -563,7 +564,8 @@ impl CutPilotApp {
         let Some(project) = &self.cached_project else {
             return;
         };
-        let dur_secs = cutpilot_core::secs_from_ticks(project.timeline_end().max(TICKS_PER_SEC * 2));
+        let dur_secs =
+            cutpilot_core::secs_from_ticks(project.timeline_end().max(TICKS_PER_SEC * 2));
         let usable = (viewport_width - timeline::HEADER_WIDTH - 48.0).max(200.0);
         let pps = ((usable as f64 / (dur_secs * 1.02 + 1.0)) as f32)
             .clamp(timeline::MIN_ZOOM, timeline::MAX_ZOOM);
@@ -595,7 +597,11 @@ impl CutPilotApp {
             .map(PathBuf::from)
             .map(|h| {
                 let vids = h.join("Videos");
-                if vids.is_dir() { vids } else { h }
+                if vids.is_dir() {
+                    vids
+                } else {
+                    h
+                }
             })
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
         let dir = unique_project_dir(&base_dir, "Voiceover");
@@ -1174,10 +1180,7 @@ impl CutPilotApp {
                     ui.close();
                 }
                 if ui
-                    .add_enabled(
-                        has_project,
-                        egui::Button::new("Zoom In").shortcut_text("+"),
-                    )
+                    .add_enabled(has_project, egui::Button::new("Zoom In").shortcut_text("+"))
                     .clicked()
                 {
                     if let Some(p) = &self.cached_project {
@@ -1245,7 +1248,9 @@ impl CutPilotApp {
 
             if ui
                 .button(egui::RichText::new("＋ Import Media…").strong())
-                .on_hover_text("Pick videos, audio (WAV/MP3), or images (Ctrl+I, or drag & drop anywhere)")
+                .on_hover_text(
+                    "Pick videos, audio (WAV/MP3), or images (Ctrl+I, or drag & drop anywhere)",
+                )
                 .clicked()
             {
                 self.open_file_picker();
@@ -1839,10 +1844,9 @@ impl CutPilotApp {
             .iter()
             .filter(|t| t.kind == TrackKind::Audio && !t.locked)
             .find(|t| {
-                !project
-                    .clips
-                    .iter()
-                    .any(|c| c.track_id == t.id && start < c.timeline_end() && c.timeline_start < end)
+                !project.clips.iter().any(|c| {
+                    c.track_id == t.id && start < c.timeline_end() && c.timeline_start < end
+                })
             })
             .map(|t| t.id);
 
@@ -2008,10 +2012,7 @@ impl CutPilotApp {
                         .fill(egui::Color32::from_rgb(24, 34, 30))
                         .corner_radius(6.0)
                         .inner_margin(egui::Margin::symmetric(8, 8))
-                        .stroke(egui::Stroke::new(
-                            1.0,
-                            egui::Color32::from_rgb(54, 118, 86),
-                        ))
+                        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(54, 118, 86)))
                         .show(ui, |ui| {
                             ui.set_max_width(card_inner_w);
                             ui.horizontal(|ui| {
@@ -2055,14 +2056,14 @@ impl CutPilotApp {
                                 }
                                 ui.spacing_mut().slider_width = (card_inner_w - 40.0).max(80.0);
                                 if ui
-                                    .add(
-                                        egui::Slider::new(&mut pct, 0.0..=300.0)
-                                            .show_value(false),
-                                    )
+                                    .add(egui::Slider::new(&mut pct, 0.0..=300.0).show_value(false))
                                     .on_hover_text("Drag to adjust clip volume (0%–300%)")
                                     .changed()
                                 {
-                                    self.set_clip_volume(vol_clip.id, (pct / 100.0).clamp(0.0, 4.0));
+                                    self.set_clip_volume(
+                                        vol_clip.id,
+                                        (pct / 100.0).clamp(0.0, 4.0),
+                                    );
                                 }
                             });
                             ui.horizontal_wrapped(|ui| {
@@ -2241,7 +2242,10 @@ impl CutPilotApp {
                     for (lbl, val) in [("0.5×", 0.5_f32), ("1×", 1.0), ("1.5×", 1.5), ("2×", 2.0)]
                     {
                         let active = (clip.effective_speed() - val).abs() < 0.02;
-                        if ui.add(egui::Button::new(lbl).small().selected(active)).clicked() {
+                        if ui
+                            .add(egui::Button::new(lbl).small().selected(active))
+                            .clicked()
+                        {
                             self.exec(Command::SetClipSpeed {
                                 clip_id: clip.id,
                                 speed: val,
@@ -2281,8 +2285,7 @@ impl CutPilotApp {
                             });
                         }
                     }
-                    if let Some(new_fi) =
-                        timeline::seconds_field(ui, "Fade in", clip.fade_in_ticks)
+                    if let Some(new_fi) = timeline::seconds_field(ui, "Fade in", clip.fade_in_ticks)
                     {
                         let clamped = new_fi.clamp(0, clip.timeline_duration());
                         self.exec(Command::UpdateClip {
@@ -2379,7 +2382,10 @@ impl CutPilotApp {
                             ui.horizontal(|ui| {
                                 ui.label("Pan X");
                                 if ui
-                                    .add(egui::Slider::new(&mut x_off, -half_w..=half_w).suffix("px"))
+                                    .add(
+                                        egui::Slider::new(&mut x_off, -half_w..=half_w)
+                                            .suffix("px"),
+                                    )
                                     .changed()
                                 {
                                     self.exec(Command::UpdateClip {
@@ -2401,7 +2407,10 @@ impl CutPilotApp {
                             ui.horizontal(|ui| {
                                 ui.label("Pan Y");
                                 if ui
-                                    .add(egui::Slider::new(&mut y_off, -half_h..=half_h).suffix("px"))
+                                    .add(
+                                        egui::Slider::new(&mut y_off, -half_h..=half_h)
+                                            .suffix("px"),
+                                    )
                                     .changed()
                                 {
                                     self.exec(Command::UpdateClip {
@@ -2445,7 +2454,9 @@ impl CutPilotApp {
                             });
                             ui.horizontal_wrapped(|ui| {
                                 if ui
-                                    .add(egui::Button::new("⇄ Flip H").small().selected(clip.flip_h))
+                                    .add(
+                                        egui::Button::new("⇄ Flip H").small().selected(clip.flip_h),
+                                    )
                                     .clicked()
                                 {
                                     self.exec(Command::UpdateClip {
@@ -2464,7 +2475,9 @@ impl CutPilotApp {
                                     });
                                 }
                                 if ui
-                                    .add(egui::Button::new("⇅ Flip V").small().selected(clip.flip_v))
+                                    .add(
+                                        egui::Button::new("⇅ Flip V").small().selected(clip.flip_v),
+                                    )
                                     .clicked()
                                 {
                                     self.exec(Command::UpdateClip {
@@ -2745,15 +2758,13 @@ impl CutPilotApp {
                             });
                             ui.horizontal(|ui| {
                                 ui.label("Gamma");
-                                changed |= ui
-                                    .add(egui::Slider::new(&mut c.gamma, 0.2..=2.5))
-                                    .changed();
+                                changed |=
+                                    ui.add(egui::Slider::new(&mut c.gamma, 0.2..=2.5)).changed();
                             });
                             ui.horizontal(|ui| {
                                 ui.label("Blur");
-                                changed |= ui
-                                    .add(egui::Slider::new(&mut c.blur, 0.0..=15.0))
-                                    .changed();
+                                changed |=
+                                    ui.add(egui::Slider::new(&mut c.blur, 0.0..=15.0)).changed();
                             });
                             ui.horizontal(|ui| {
                                 ui.label("Vignette");
@@ -2835,8 +2846,13 @@ impl CutPilotApp {
                             .map(|a| a.id)
                     });
                 if ui
-                    .add_enabled(target_asset.is_some(), egui::Button::new("🎙 Transcribe").small())
-                    .on_hover_text("Run built-in Whisper speech-to-text (auto-downloads model on first use)")
+                    .add_enabled(
+                        target_asset.is_some(),
+                        egui::Button::new("🎙 Transcribe").small(),
+                    )
+                    .on_hover_text(
+                        "Run built-in Whisper speech-to-text (auto-downloads model on first use)",
+                    )
                     .clicked()
                 {
                     if let Some(aid) = target_asset {
@@ -3021,7 +3037,10 @@ impl CutPilotApp {
                     format!("⚡ {name} · NVENC Ready"),
                 )
             } else {
-                (egui::Color32::from_gray(165), format!("{name} (CPU encode)"))
+                (
+                    egui::Color32::from_gray(165),
+                    format!("{name} (CPU encode)"),
+                )
             }
         } else {
             (egui::Color32::from_gray(165), "Software CPU encoder".into())
@@ -3204,14 +3223,15 @@ impl CutPilotApp {
                                             }
                                         }
                                         ui.add(
-                                            egui::ProgressBar::new(p)
-                                                .text(bar_text)
-                                                .desired_width((ui.available_width() - 1.0).max(40.0)),
+                                            egui::ProgressBar::new(p).text(bar_text).desired_width(
+                                                (ui.available_width() - 1.0).max(40.0),
+                                            ),
                                         );
                                     },
                                 );
                                 ui.add(egui::Label::new(egui::RichText::new(label).small()).wrap());
-                                ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
+                                ui.ctx()
+                                    .request_repaint_after(std::time::Duration::from_millis(120));
                             }
                             "done" => {
                                 let msg = state["message"].as_str().unwrap_or(label);
@@ -3237,8 +3257,10 @@ impl CutPilotApp {
                             }
                             _ => {
                                 ui.add(
-                                    egui::Label::new(egui::RichText::new(format!("– {label}")).small())
-                                        .wrap(),
+                                    egui::Label::new(
+                                        egui::RichText::new(format!("– {label}")).small(),
+                                    )
+                                    .wrap(),
                                 );
                             }
                         }
@@ -3278,8 +3300,8 @@ impl CutPilotApp {
         let mut image_rect = vp_rect;
         if let Some(tex) = self.playback.texture() {
             let tex_sz = tex.size_vec2();
-            let scale = (vp_rect.width() / tex_sz.x.max(1.0))
-                .min(vp_rect.height() / tex_sz.y.max(1.0));
+            let scale =
+                (vp_rect.width() / tex_sz.x.max(1.0)).min(vp_rect.height() / tex_sz.y.max(1.0));
             let fit_size = tex_sz * scale;
             image_rect = egui::Rect::from_center_size(vp_rect.center(), fit_size);
             painter.image(
@@ -3304,7 +3326,11 @@ impl CutPilotApp {
             project.settings.width,
             project.settings.height,
             project.settings.fps.display(),
-            if self.playback.is_playing() { " · ▶ PLAYING" } else { "" }
+            if self.playback.is_playing() {
+                " · ▶ PLAYING"
+            } else {
+                ""
+            }
         );
         painter.text(
             vp_rect.right_top() + egui::vec2(-10.0, 8.0),
@@ -3411,8 +3437,8 @@ impl CutPilotApp {
         // ---- Scrub Slider ----
         let mut playhead_secs = cutpilot_core::secs_from_ticks(playhead) as f32;
         let end_secs = cutpilot_core::secs_from_ticks(end) as f32;
-        let slider = egui::Slider::new(&mut playhead_secs, 0.0..=end_secs.max(0.1))
-            .show_value(false);
+        let slider =
+            egui::Slider::new(&mut playhead_secs, 0.0..=end_secs.max(0.1)).show_value(false);
         ui.spacing_mut().slider_width = (ui.available_width() - 12.0).max(120.0);
         if ui.add(slider).changed() {
             self.seek_to(cutpilot_core::ticks_from_secs(playhead_secs as f64));
@@ -3421,10 +3447,18 @@ impl CutPilotApp {
         // ---- Transport Bar ----
         ui.horizontal(|ui| {
             let frame = project.settings.fps.frame_duration_ticks();
-            if ui.button("⏮").on_hover_text("Jump to start (Home)").clicked() {
+            if ui
+                .button("⏮")
+                .on_hover_text("Jump to start (Home)")
+                .clicked()
+            {
                 self.seek_to(0);
             }
-            if ui.button("◀ 1f").on_hover_text("Previous frame (Left)").clicked() {
+            if ui
+                .button("◀ 1f")
+                .on_hover_text("Previous frame (Left)")
+                .clicked()
+            {
                 self.seek_to((playhead - frame).max(0));
             }
 
@@ -3441,7 +3475,11 @@ impl CutPilotApp {
                 egui::Color32::from_rgb(46, 130, 225)
             })
             .min_size(egui::vec2(82.0, 24.0));
-            if ui.add(play_btn).on_hover_text("Play / Pause (Space)").clicked() {
+            if ui
+                .add(play_btn)
+                .on_hover_text("Play / Pause (Space)")
+                .clicked()
+            {
                 self.toggle_play(&ctx);
             }
 
@@ -3471,7 +3509,11 @@ impl CutPilotApp {
                 self.handle_recorder_action(act, &ctx);
             }
 
-            if ui.button("1f ▶").on_hover_text("Next frame (Right)").clicked() {
+            if ui
+                .button("1f ▶")
+                .on_hover_text("Next frame (Right)")
+                .clicked()
+            {
                 self.seek_to((playhead + frame).min(end));
             }
             if ui.button("⏭").on_hover_text("Jump to end (End)").clicked() {
@@ -3553,15 +3595,16 @@ impl eframe::App for CutPilotApp {
         }
 
         // 3b. Poll folder picker worker (File -> Open / New / Save As).
-        let picked_folder = self.folder_picker_rx.as_ref().and_then(|(purpose, rx)| {
-            match rx.try_recv() {
-                Ok(outcome) => Some((*purpose, outcome)),
-                Err(std::sync::mpsc::TryRecvError::Empty) => None,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    Some((*purpose, FolderPickerOutcome::Cancelled))
-                }
-            }
-        });
+        let picked_folder =
+            self.folder_picker_rx
+                .as_ref()
+                .and_then(|(purpose, rx)| match rx.try_recv() {
+                    Ok(outcome) => Some((*purpose, outcome)),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        Some((*purpose, FolderPickerOutcome::Cancelled))
+                    }
+                });
         if let Some((purpose, outcome)) = picked_folder {
             self.folder_picker_rx = None;
             match outcome {
@@ -4070,7 +4113,11 @@ impl eframe::App for CutPilotApp {
                         pos + egui::vec2(12.0, 10.0),
                         galley.size() + egui::vec2(14.0, 8.0),
                     );
-                    fg.rect_filled(pill, 5.0, egui::Color32::from_rgba_unmultiplied(24, 34, 48, 235));
+                    fg.rect_filled(
+                        pill,
+                        5.0,
+                        egui::Color32::from_rgba_unmultiplied(24, 34, 48, 235),
+                    );
                     fg.rect_stroke(
                         pill,
                         5.0,
@@ -4084,7 +4131,11 @@ impl eframe::App for CutPilotApp {
                         ),
                         egui::StrokeKind::Inside,
                     );
-                    fg.galley(pill.min + egui::vec2(7.0, 4.0), galley, egui::Color32::WHITE);
+                    fg.galley(
+                        pill.min + egui::vec2(7.0, 4.0),
+                        galley,
+                        egui::Color32::WHITE,
+                    );
                 }
             }
             if ctx.input(|i| !i.pointer.primary_down()) {
@@ -4101,9 +4152,9 @@ impl eframe::App for CutPilotApp {
 
         // 13c. Voiceover Studio floating window.
         let rec_snap = self.live_recording.clone();
-        let studio_act =
-            self.recorder_panel
-                .show(&ctx, self.cached_project.as_ref(), &rec_snap);
+        let studio_act = self
+            .recorder_panel
+            .show(&ctx, self.cached_project.as_ref(), &rec_snap);
         if studio_act != RecorderUiAction::None {
             self.handle_recorder_action(studio_act, &ctx);
         }
@@ -4301,7 +4352,9 @@ fn draw_audio_bin_tile(
         let bars = (inner_w / 2.0).floor().max(4.0) as usize;
         for b in 0..bars {
             let i0 = (b * peaks.len()) / bars;
-            let i1 = (((b + 1) * peaks.len()) / bars).max(i0 + 1).min(peaks.len());
+            let i1 = (((b + 1) * peaks.len()) / bars)
+                .max(i0 + 1)
+                .min(peaks.len());
             let mut amp = 0.0_f32;
             for p in &peaks[i0..i1] {
                 amp = amp.max(p.max.abs().max(p.min.abs()));

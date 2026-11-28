@@ -10,8 +10,8 @@ mod params;
 mod tools;
 
 fn main() -> anyhow::Result<()> {
-    let standalone = std::env::args().any(|a| a == "--standalone")
-        || cutpilot_engine::ipc::is_standalone_env();
+    let standalone =
+        std::env::args().any(|a| a == "--standalone") || cutpilot_engine::ipc::is_standalone_env();
     // Diagnostics go to stderr; stdout is the MCP protocol.
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

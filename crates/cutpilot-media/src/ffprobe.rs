@@ -84,12 +84,11 @@ pub fn probe(path: &Path) -> Result<ProbeResult, MediaError> {
             message: String::from_utf8_lossy(&output.stderr).trim().to_string(),
         });
     }
-    let parsed: FfprobeOutput = serde_json::from_slice(&output.stdout).map_err(|e| {
-        MediaError::Probe {
+    let parsed: FfprobeOutput =
+        serde_json::from_slice(&output.stdout).map_err(|e| MediaError::Probe {
             path: path.display().to_string(),
             message: format!("unparseable ffprobe output: {e}"),
-        }
-    })?;
+        })?;
     parse_probe(path, parsed)
 }
 
@@ -127,8 +126,8 @@ fn parse_probe(path: &Path, parsed: FfprobeOutput) -> Result<ProbeResult, MediaE
                 .map(|n| n.contains("image2") || n.contains("pipe"))
                 .unwrap_or(false);
             let stream_duration = v.duration.as_deref().and_then(|d| d.parse::<f64>().ok());
-            let looks_still = IMAGE_CODECS.contains(&codec)
-                && (format_is_image || stream_duration.is_none());
+            let looks_still =
+                IMAGE_CODECS.contains(&codec) && (format_is_image || stream_duration.is_none());
             if looks_still {
                 AssetKind::Image
             } else {
@@ -179,9 +178,7 @@ fn parse_probe(path: &Path, parsed: FfprobeOutput) -> Result<ProbeResult, MediaE
         .and_then(parse_fraction)
         .filter(|f| f.as_f64() > 1.0);
 
-    let rotation_deg = video
-        .map(rotation_from_stream)
-        .unwrap_or(0);
+    let rotation_deg = video.map(rotation_from_stream).unwrap_or(0);
 
     let probe = MediaProbe {
         duration_ticks,
@@ -301,7 +298,10 @@ mod tests {
         assert_eq!(res.probe.height, 0);
         assert_eq!(res.probe.audio_codec.as_deref(), Some("pcm_s16le"));
         assert_eq!(res.probe.sample_rate, Some(44_100));
-        assert_eq!(res.probe.duration_ticks, cutpilot_core::ticks_from_secs(3.5));
+        assert_eq!(
+            res.probe.duration_ticks,
+            cutpilot_core::ticks_from_secs(3.5)
+        );
     }
 
     #[test]
@@ -346,6 +346,9 @@ mod tests {
         let parsed: FfprobeOutput = serde_json::from_str(json).unwrap();
         let res = parse_probe(Path::new("/tmp/float.wav"), parsed).unwrap();
         assert_eq!(res.kind, AssetKind::Audio);
-        assert_eq!(res.probe.duration_ticks, cutpilot_core::ticks_from_secs(2.0));
+        assert_eq!(
+            res.probe.duration_ticks,
+            cutpilot_core::ticks_from_secs(2.0)
+        );
     }
 }
