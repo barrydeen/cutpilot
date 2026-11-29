@@ -578,10 +578,21 @@ pub fn polish_voiceover_wav(wav_path: &Path, sample_rate: u32, channels: u16) ->
     if !crate::which("ffmpeg") || !wav_path.is_file() {
         return false;
     }
+    let Ok(safe_wav) = crate::safe_local_input(wav_path) else {
+        return false;
+    };
     let tmp_out = wav_path.with_extension("polished.wav");
     let status = Command::new("ffmpeg")
-        .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
-        .arg(wav_path)
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-protocol_whitelist",
+            crate::LOCAL_FILE_PROTOCOL_WHITELIST,
+            "-i",
+        ])
+        .arg(&safe_wav)
         .args([
             "-af",
             studio_voice_filtergraph(),

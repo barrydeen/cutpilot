@@ -225,9 +225,9 @@ impl McpPanelState {
                             if let Some(dir) = project_dir {
                                 if ui.button("Write .mcp.json into Project Folder").clicked() {
                                     let dest = dir.join(".mcp.json");
-                                    match std::fs::write(&dest, &mcp_json) {
+                                    match write_or_merge_mcp_json(&dest, &bin_str) {
                                         Ok(_) => self.set_notice(format!(
-                                            "Wrote {}",
+                                            "Updated {}",
                                             dest.display()
                                         )),
                                         Err(e) => self.set_notice(format!("Write failed: {e}")),
@@ -393,4 +393,65 @@ fn detect_mcp_binary() -> (PathBuf, bool) {
     }
 
     (PathBuf::from(bin_name), false)
+}
+
+/// Write or safely merge `mcpServers.cutpilot` into `.mcp.json`, refusing to
+/// follow symlinks and preserving any existing MCP server entries.
+fn write_or_merge_mcp_json(dest: &Path, bin_str: &str) -> Result<(), String> {
+    if let Ok(meta) = std::fs::symlink_metadata(dest) {
+        if meta.file_type().is_symlink() {
+            return Err("refusing to write .mcp.json through a symlink".into());
+        }
+    }
+    let mut root: serde_json::Value = if dest.is_file() {
+        let existing = std::fs::read_to_string(dest).map_err(|e| e.to_string())?;
+        serde_json::from_str(&existing).unwrap_or_else(|_| serde_json::json!({}))
+    } else {
+        serde_json::json!({})
+    };
+    if !root.is_object() {
+        root = serde_json::json!({});
+    }
+    let servers = root
+        .as_object_mut()
+        .expect("object")
+        .entry("mcpServers")
+        .or_insert_with(|| serde_json::json!({}));
+    if !servers.is_object() {
+        *servers = serde_json::json!({});
+    }
+    servers.as_object_mut().expect("mcpServers object").insert(
+        "cutpilot".into(),
+        serde_json::json!({ "command": bin_str }),
+    );
+    let out = serde_json::to_string_pretty(&root).map_err(|e| e.to_string())?;
+    std::fs::write(dest, out).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_or_merge_mcp_json_preserves_existing_servers() {
+        let dir = std::env::temp_dir().join(format!("cutpilot-mcp-json-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dest = dir.join(".mcp.json");
+        std::fs::write(
+            &dest,
+            r#"{"mcpServers":{"other":{"command":"/usr/bin/other"}},"extra":1}"#,
+        )
+        .unwrap();
+
+        write_or_merge_mcp_json(&dest, "/abs/cutpilot-mcp").unwrap();
+        let parsed: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&dest).unwrap()).unwrap();
+        assert_eq!(parsed["extra"], 1);
+        assert_eq!(parsed["mcpServers"]["other"]["command"], "/usr/bin/other");
+        assert_eq!(
+            parsed["mcpServers"]["cutpilot"]["command"],
+            "/abs/cutpilot-mcp"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

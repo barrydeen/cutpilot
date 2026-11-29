@@ -66,7 +66,7 @@ pub fn generate_proxy(
     let use_nvenc = caps.nvenc_h264;
     let use_nvdec = use_nvenc && caps.nvdec && gpu::nvdec_supported_codec(codec);
 
-    let nvenc_args = build_proxy_args(source, &tmp, use_nvenc, use_nvdec);
+    let nvenc_args = build_proxy_args(source, &tmp, use_nvenc, use_nvdec)?;
     let run_result = process::run_with_progress(
         "ffmpeg",
         &nvenc_args,
@@ -85,7 +85,7 @@ pub fn generate_proxy(
             let _ = std::fs::remove_file(&tmp);
             if use_nvenc || use_nvdec {
                 // Retry with software decode + software ultrafast x264.
-                let sw_args = build_proxy_args(source, &tmp, false, false);
+                let sw_args = build_proxy_args(source, &tmp, false, false)?;
                 process::run_with_progress(
                     "ffmpeg",
                     &sw_args,
@@ -115,7 +115,8 @@ pub fn build_proxy_args(
     dest: &Path,
     use_nvenc: bool,
     use_nvdec: bool,
-) -> Vec<String> {
+) -> Result<Vec<String>, MediaError> {
+    let safe_source = crate::safe_local_input(source)?;
     let mut args = vec![
         "-hide_banner".into(),
         "-nostats".into(),
@@ -127,7 +128,12 @@ pub fn build_proxy_args(
     if use_nvdec {
         args.extend(["-hwaccel".into(), "cuda".into()]);
     }
-    args.extend(["-i".into(), source.display().to_string()]);
+    args.extend([
+        "-protocol_whitelist".into(),
+        crate::LOCAL_FILE_PROTOCOL_WHITELIST.into(),
+        "-i".into(),
+        safe_source,
+    ]);
     // Scale longest side to PROXY_MAX_DIM, keep even dimensions, auto-rotate handled by ffmpeg.
     let vf = format!(
         "scale='if(gte(iw,ih),min({m},iw),-2)':'if(gte(iw,ih),-2,min({m},ih))',format=yuv420p",
@@ -180,6 +186,8 @@ pub fn build_proxy_args(
             "128k",
             "-ar",
             "48000",
+            "-map_metadata",
+            "-1",
             "-movflags",
             "+faststart",
             "-y",
@@ -187,7 +195,7 @@ pub fn build_proxy_args(
         .map(String::from),
     );
     args.push(dest.display().to_string());
-    args
+    Ok(args)
 }
 
 #[cfg(test)]
@@ -196,16 +204,29 @@ mod tests {
 
     #[test]
     fn proxy_args_use_short_gop_and_no_bframes() {
-        let nv = build_proxy_args(Path::new("/in.mp4"), Path::new("/out.mp4"), true, true);
+        let nv = build_proxy_args(Path::new("/in.mp4"), Path::new("/out.mp4"), true, true).unwrap();
         let s = nv.join(" ");
         assert!(s.contains("-hwaccel cuda"));
+        assert!(s.contains("-protocol_whitelist file -i /in.mp4"));
+        assert!(s.contains("-map_metadata -1"));
         assert!(s.contains("h264_nvenc"));
         assert!(s.contains("-g 15 -bf 0"));
 
-        let sw = build_proxy_args(Path::new("/in.mp4"), Path::new("/out.mp4"), false, false);
+        let sw =
+            build_proxy_args(Path::new("/in.mp4"), Path::new("/out.mp4"), false, false).unwrap();
         let s2 = sw.join(" ");
         assert!(!s2.contains("cuda"));
+        assert!(s2.contains("-protocol_whitelist file -i /in.mp4"));
+        assert!(s2.contains("-map_metadata -1"));
         assert!(s2.contains("libx264"));
         assert!(s2.contains("-g 15 -bf 0"));
+
+        assert!(build_proxy_args(
+            Path::new("https://example.com/a.mp4"),
+            Path::new("/out.mp4"),
+            false,
+            false
+        )
+        .is_err());
     }
 }
