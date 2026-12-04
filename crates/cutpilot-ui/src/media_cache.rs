@@ -833,12 +833,30 @@ fn save_filmstrip_bin(path: &Path, strip: &OverviewStripData) -> std::io::Result
         buf.extend_from_slice(&t.to_le_bytes());
         buf.extend_from_slice(bytes);
     }
-    let tmp = path.with_extension("fs1.tmp");
+    // Write through a private random temp file (O_EXCL) so a pre-planted
+    // symlink at a predictable name cannot redirect the write.
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "filmstrip".into());
+    let tmp_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let tmp = tmp_dir.join(format!(".{file_name}.{}.tmp", Uuid::new_v4()));
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        f.write_all(&buf)?;
+    }
+    #[cfg(not(unix))]
     std::fs::write(&tmp, &buf)?;
     std::fs::rename(&tmp, path)?;
     Ok(())
 }
-
 fn load_filmstrip_bin(path: &Path) -> Option<OverviewStripData> {
     const MAX_TILE_DIM: u32 = 256;
     const MAX_FILMSTRIP_FRAMES: usize = 256;
