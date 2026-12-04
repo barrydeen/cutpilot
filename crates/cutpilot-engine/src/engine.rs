@@ -833,6 +833,36 @@ impl Engine {
                 ))
             }
             Command::UpdateHyperFramesSource { asset_id, html } => {
+                // Validate and write FIRST; only after a successful, contained,
+                // symlink-safe write does the in-memory HTML change. A rejected
+                // update must leave project state untouched.
+                {
+                    let active = self.require_active()?;
+                    let asset = active
+                        .project
+                        .assets
+                        .iter()
+                        .find(|a| &a.id == asset_id)
+                        .ok_or_else(|| {
+                            EngineError::Validation(format!("unknown asset {asset_id}"))
+                        })?;
+                    let generated = asset.generated.as_ref().ok_or_else(|| {
+                        EngineError::Validation("asset is not a HyperFrames composition".into())
+                    })?;
+                    // Refuse to write through a source_dir that resolves
+                    // outside this project (project documents are untrusted
+                    // input).
+                    let source_dir = ensure_inside_project(&active.dir, &generated.source_dir)?;
+                    let index = source_dir.join("index.html");
+                    if let Ok(meta) = std::fs::symlink_metadata(&index) {
+                        if meta.file_type().is_symlink() {
+                            return Err(EngineError::Validation(
+                                "refusing to write HyperFrames index.html through a symlink".into(),
+                            ));
+                        }
+                    }
+                    std::fs::write(&index, html)?;
+                }
                 let active = self.require_active_mut()?;
                 let asset = active
                     .project
@@ -844,10 +874,6 @@ impl Engine {
                     EngineError::Validation("asset is not a HyperFrames composition".into())
                 })?;
                 generated.html = html.clone();
-                // Refuse to write through a source_dir that resolves outside
-                // this project (project documents are untrusted input).
-                let source_dir = ensure_inside_project(&active.dir, &generated.source_dir)?;
-                std::fs::write(source_dir.join("index.html"), html)?;
                 let data = json!({"asset_id": asset_id, "source_updated": true});
                 Ok(Outcome::new(
                     self.revision(),
@@ -2129,7 +2155,10 @@ fn require_asset<'a>(project: &'a Project, id: &Uuid) -> Result<&'a Asset, Engin
 /// `generated.source_dir`) are untrusted input: any path they reference must
 /// resolve inside the owning project directory before CutPilot reads, writes,
 /// or executes anything there.
-fn ensure_inside_project(project_dir: &std::path::Path, candidate: &std::path::Path) -> Result<std::path::PathBuf, EngineError> {
+fn ensure_inside_project(
+    project_dir: &std::path::Path,
+    candidate: &std::path::Path,
+) -> Result<std::path::PathBuf, EngineError> {
     let canonical_project = project_dir
         .canonicalize()
         .map_err(|e| EngineError::Validation(format!("project directory unavailable: {e}")))?;
@@ -2683,5 +2712,79 @@ mod tests {
         assert!(ensure_inside_project(&project, &escape).is_err());
         // Nonexistent paths are rejected too (they cannot be canonicalized).
         assert!(ensure_inside_project(&project, &project.join("missing")).is_err());
+    }
+
+    #[test]
+    fn rejected_hyperframes_update_leaves_html_unchanged() {
+        use cutpilot_core::{Asset, AssetKind, GeneratedAsset};
+        let tmp = tempfile::tempdir().unwrap();
+        let mut engine = Engine::new();
+        engine
+            .execute(Command::CreateProject {
+                name: "review".into(),
+                path: tmp.path().join("proj"),
+                width: None,
+                height: None,
+                fps_num: None,
+                fps_den: None,
+            })
+            .unwrap();
+
+        // Register a HyperFrames composition directly (no render job) with a
+        // managed source directory that we then remove from disk, so the
+        // update's contained write fails while every earlier validation would
+        // have succeeded.
+        let asset_id = uuid::Uuid::new_v4();
+        let comp_dir = tmp.path().join("proj").join("hyperframes").join("intro");
+        std::fs::create_dir_all(&comp_dir).unwrap();
+        {
+            let project = engine.project_mut().unwrap();
+            let fps = project.settings.fps;
+            project.assets.push(Asset {
+                id: asset_id,
+                kind: AssetKind::Video,
+                name: "intro".into(),
+                path: comp_dir.join("render.mov"),
+                probe: None,
+                generated: Some(GeneratedAsset {
+                    source_dir: comp_dir.clone(),
+                    format: "mov".into(),
+                    transparent: true,
+                    width: 1920,
+                    height: 1080,
+                    fps,
+                    duration_ticks: 3_600_000,
+                    html: "<div>original</div>".into(),
+                }),
+            });
+        }
+        std::fs::remove_dir_all(&comp_dir).unwrap();
+
+        let err = engine
+            .execute(Command::UpdateHyperFramesSource {
+                asset_id,
+                html: "<div>mutated</div>".into(),
+            })
+            .unwrap_err();
+        assert!(err
+            .to_string()
+            .to_lowercase()
+            .contains("composition directory"));
+
+        // The in-memory HTML is untouched: state changes only after a
+        // successful, contained write.
+        let html = engine
+            .project()
+            .unwrap()
+            .assets
+            .iter()
+            .find(|a| a.id == asset_id)
+            .unwrap()
+            .generated
+            .as_ref()
+            .unwrap()
+            .html
+            .clone();
+        assert_eq!(html, "<div>original</div>");
     }
 }
