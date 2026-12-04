@@ -104,6 +104,23 @@ pub fn safe_local_input(path: &std::path::Path) -> Result<String, MediaError> {
     }
 }
 
+/// Like [`safe_local_input`], for ffmpeg **output** paths: guards against the
+/// path being parsed as a CLI option when it begins with `-`.
+pub fn safe_output_arg(path: &std::path::Path) -> Result<String, MediaError> {
+    let raw = path.to_string_lossy();
+    if raw.is_empty() {
+        return Err(MediaError::BadData("output path cannot be empty".into()));
+    }
+    if raw.contains('\0') {
+        return Err(MediaError::BadData("output path contains NUL byte".into()));
+    }
+    if raw.starts_with('-') {
+        Ok(format!("./{raw}"))
+    } else {
+        Ok(raw.into_owned())
+    }
+}
+
 /// Convert `#RRGGBB` to ffmpeg's `0xRRGGBB`.
 pub fn hex_to_ffmpeg_color(hex: &str) -> Result<String, MediaError> {
     let ok =

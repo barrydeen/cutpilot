@@ -38,13 +38,49 @@ pub fn create_new(dir: &Path, project: &Project) -> Result<PathBuf, EngineError>
     Ok(dir.to_path_buf())
 }
 
-/// Write the project atomically (tmp file + rename).
+/// Write the project atomically (private random temp file + rename).
+///
+/// The temp file is created with `O_EXCL` under a random name in the target
+/// directory, so a pre-planted symlink cannot redirect the write (the old
+/// fixed `<name>.json.tmp` name was predictable and `fs::write` follows
+/// symlinks). Refuses to rename over a symlinked destination.
 pub fn write_atomic(path: &Path, project: &Project) -> Result<(), EngineError> {
     let json = serde_json::to_string_pretty(project)
         .map_err(|e| EngineError::Validation(format!("serialize project: {e}")))?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, json)?;
-    std::fs::rename(&tmp, path)?;
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            return Err(EngineError::Validation(
+                "refusing to write project through a symlink".into(),
+            ));
+        }
+    }
+    let dir = path
+        .parent()
+        .ok_or_else(|| EngineError::Validation("project path has no parent directory".into()))?;
+    let stem = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "project".into());
+    let tmp = dir.join(format!(".{stem}.{}.tmp", uuid::Uuid::new_v4()));
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp)
+            .map_err(|e| EngineError::Validation(format!("create temp project file: {e}")))?;
+        file.write_all(json.as_bytes())
+            .map_err(|e| EngineError::Validation(format!("write temp project file: {e}")))?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(&tmp, json)?;
+    }
+    std::fs::rename(&tmp, path)
+        .map_err(|e| EngineError::Validation(format!("publish project file: {e}")))?;
     Ok(())
 }
 
