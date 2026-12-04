@@ -844,7 +844,10 @@ impl Engine {
                     EngineError::Validation("asset is not a HyperFrames composition".into())
                 })?;
                 generated.html = html.clone();
-                std::fs::write(generated.source_dir.join("index.html"), html)?;
+                // Refuse to write through a source_dir that resolves outside
+                // this project (project documents are untrusted input).
+                let source_dir = ensure_inside_project(&active.dir, &generated.source_dir)?;
+                std::fs::write(source_dir.join("index.html"), html)?;
                 let data = json!({"asset_id": asset_id, "source_updated": true});
                 Ok(Outcome::new(
                     self.revision(),
@@ -854,13 +857,14 @@ impl Engine {
                 ))
             }
             Command::RenderHyperFrames { asset_id, wait } => {
-                let (name, transparent, source_dir, duration, overlay) = {
+                let (project_dir, name, transparent, source_dir, duration, overlay) = {
                     let active = self.require_active()?;
                     let asset = require_asset(&active.project, asset_id)?;
                     let generated = asset.generated.as_ref().ok_or_else(|| {
                         EngineError::Validation("asset is not a HyperFrames composition".into())
                     })?;
                     (
+                        active.dir.clone(),
                         asset.name.clone(),
                         generated.transparent,
                         generated.source_dir.clone(),
@@ -868,6 +872,9 @@ impl Engine {
                         overlay_for_asset(&active.project, asset_id),
                     )
                 };
+                // A project document is untrusted input: its source_dir must
+                // resolve inside this project before anything renders from it.
+                let source_dir = ensure_inside_project(&project_dir, &source_dir)?;
                 let result = self.spawn_hyperframes_render(
                     *asset_id,
                     &name,
@@ -2116,6 +2123,27 @@ fn require_asset<'a>(project: &'a Project, id: &Uuid) -> Result<&'a Asset, Engin
         .ok_or_else(|| EngineError::Validation(format!("unknown asset {id}")))
 }
 
+/// Resolves `candidate` and requires it to stay inside `project_dir`.
+///
+/// Project documents (including HyperFrames composition metadata like
+/// `generated.source_dir`) are untrusted input: any path they reference must
+/// resolve inside the owning project directory before CutPilot reads, writes,
+/// or executes anything there.
+fn ensure_inside_project(project_dir: &std::path::Path, candidate: &std::path::Path) -> Result<std::path::PathBuf, EngineError> {
+    let canonical_project = project_dir
+        .canonicalize()
+        .map_err(|e| EngineError::Validation(format!("project directory unavailable: {e}")))?;
+    let canonical_candidate = candidate
+        .canonicalize()
+        .map_err(|e| EngineError::Validation(format!("composition directory unavailable: {e}")))?;
+    if !canonical_candidate.starts_with(&canonical_project) {
+        return Err(EngineError::Validation(
+            "composition source_dir escapes the project directory".into(),
+        ));
+    }
+    Ok(canonical_candidate)
+}
+
 fn kind_str(kind: AssetKind) -> &'static str {
     match kind {
         AssetKind::Video => "video",
@@ -2635,5 +2663,25 @@ mod tests {
             });
             assert!(res.is_err(), "expected {w}x{h} to be rejected");
         }
+    }
+
+    #[test]
+    fn hyperframes_source_dir_must_resolve_inside_project() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("proj");
+        let inside = project.join("hyperframes").join("intro");
+        std::fs::create_dir_all(&inside).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+
+        // A legitimately nested composition resolves fine.
+        assert!(ensure_inside_project(&project, &inside).is_ok());
+
+        // A sibling (or any external) directory is rejected...
+        assert!(ensure_inside_project(&project, outside.path()).is_err());
+        // ...including traversal-style paths that lexical checks might miss.
+        let escape = project.join("hyperframes").join("..\\..\\..\\etc");
+        assert!(ensure_inside_project(&project, &escape).is_err());
+        // Nonexistent paths are rejected too (they cannot be canonicalized).
+        assert!(ensure_inside_project(&project, &project.join("missing")).is_err());
     }
 }

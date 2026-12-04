@@ -34,12 +34,27 @@ pub fn run_in_dir(
     cwd: &std::path::Path,
     cancel: Arc<AtomicBool>,
 ) -> Result<RunResult, MediaError> {
-    let mut child = Command::new(program)
+    run_in_dir_with_env(program, args, cwd, &[], cancel)
+}
+
+/// Like [`run_in_dir`], with additional environment variables for the child.
+pub fn run_in_dir_with_env(
+    program: &str,
+    args: &[String],
+    cwd: &std::path::Path,
+    envs: &[(&str, String)],
+    cancel: Arc<AtomicBool>,
+) -> Result<RunResult, MediaError> {
+    let mut command = Command::new(program);
+    command
         .args(args)
         .current_dir(cwd)
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+        .stderr(Stdio::piped());
+    for (key, value) in envs {
+        command.env(key, value);
+    }
+    let mut child = command.spawn()?;
     let result = pump(&mut child, 1.0, None, cancel)?;
     finish(child, result)
 }
