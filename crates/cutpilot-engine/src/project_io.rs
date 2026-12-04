@@ -38,13 +38,15 @@ pub fn create_new(dir: &Path, project: &Project) -> Result<PathBuf, EngineError>
     Ok(dir.to_path_buf())
 }
 
-/// Write the project atomically (tmp file + rename).
+/// Write the project atomically via the shared media-layer helper
+/// (`cutpilot_media::write_via_temp`): private random O_EXCL temp file in the
+/// target directory, symlink-safe destination check, exclusive creation on
+/// every platform, and automatic temp cleanup on any failure.
 pub fn write_atomic(path: &Path, project: &Project) -> Result<(), EngineError> {
     let json = serde_json::to_string_pretty(project)
         .map_err(|e| EngineError::Validation(format!("serialize project: {e}")))?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, json)?;
-    std::fs::rename(&tmp, path)?;
+    cutpilot_media::write_via_temp(path, json.as_bytes())
+        .map_err(|e| EngineError::Validation(format!("write project file: {e}")))?;
     Ok(())
 }
 
@@ -71,4 +73,34 @@ pub fn load(path: &Path) -> Result<Project, EngineError> {
         .validate()
         .map_err(EngineError::Validation)?;
     Ok(project)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cutpilot_core::ProjectSettings;
+
+    #[test]
+    fn write_atomic_round_trip_and_failure_cleanup() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("project.json");
+        let project = Project::new("review", ProjectSettings::default());
+        write_atomic(&dest, &project).unwrap();
+        let loaded = load(dir.path()).unwrap();
+        assert_eq!(loaded.name, "review");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+
+        // Failure: destination occupied by a directory -> rename fails, the
+        // temp file must be cleaned up, and the blocker stays intact.
+        let blocked = dir.path().join("blocked.json");
+        std::fs::create_dir(&blocked).unwrap();
+        assert!(write_atomic(&blocked, &project).is_err());
+        let leftovers = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "tmp"))
+            .count();
+        assert_eq!(leftovers, 0, "failed save must not leave temp files");
+        assert!(blocked.is_dir());
+    }
 }

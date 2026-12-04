@@ -833,12 +833,10 @@ fn save_filmstrip_bin(path: &Path, strip: &OverviewStripData) -> std::io::Result
         buf.extend_from_slice(&t.to_le_bytes());
         buf.extend_from_slice(bytes);
     }
-    let tmp = path.with_extension("fs1.tmp");
-    std::fs::write(&tmp, &buf)?;
-    std::fs::rename(&tmp, path)?;
-    Ok(())
+    // Atomic write via the shared media-layer helper: private random O_EXCL
+    // temp file, automatic cleanup on failure.
+    cutpilot_media::write_via_temp(path, &buf)
 }
-
 fn load_filmstrip_bin(path: &Path) -> Option<OverviewStripData> {
     const MAX_TILE_DIM: u32 = 256;
     const MAX_FILMSTRIP_FRAMES: usize = 256;
@@ -897,6 +895,35 @@ fn load_filmstrip_bin(path: &Path) -> Option<OverviewStripData> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filmstrip_save_round_trip_and_failure_cleanup() {
+        let strip = OverviewStripData {
+            tile_w: 4,
+            tile_h: 4,
+            frames: vec![(0.0, vec![1u8; 4 * 4 * 4]), (0.5, vec![2u8; 4 * 4 * 4])],
+        };
+        let dir = std::env::temp_dir().join(format!("mcache-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dest = dir.join("asset.fs1");
+        save_filmstrip_bin(&dest, &strip).expect("save succeeds");
+        assert!(dest.is_file());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+        // Failure: destination occupied by a directory -> rename fails, no
+        // temp files may remain.
+        let blocked = dir.join("blocked.fs1");
+        std::fs::create_dir(&blocked).unwrap();
+        assert!(save_filmstrip_bin(&blocked, &strip).is_err());
+        let leftovers = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "tmp"))
+            .count();
+        assert_eq!(leftovers, 0);
+        assert!(blocked.is_dir());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn load_filmstrip_bin_rejects_overflow_and_corrupt_headers() {

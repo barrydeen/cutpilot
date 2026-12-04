@@ -1055,7 +1055,8 @@ pub fn build_export_plan(
     args.push("-movflags".into());
     args.push("+faststart".into());
     args.push("-y".into());
-    args.push(out.display().to_string());
+    let safe_out = crate::safe_output_arg(out).map_err(|e| e.to_string())?;
+    args.push(safe_out);
 
     Ok(ExportPlan {
         args,

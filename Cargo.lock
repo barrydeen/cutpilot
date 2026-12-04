@@ -876,6 +876,7 @@ name = "cutpilot-media"
 version = "0.1.0"
 dependencies = [
  "cutpilot-core",
+ "libc",
  "serde",
  "serde_json",
  "tempfile",

@@ -104,6 +104,70 @@ pub fn safe_local_input(path: &std::path::Path) -> Result<String, MediaError> {
     }
 }
 
+/// Like [`safe_local_input`], for ffmpeg **output** paths: guards against the
+/// path being parsed as a CLI option when it begins with `-`.
+pub fn safe_output_arg(path: &std::path::Path) -> Result<String, MediaError> {
+    let raw = path.to_string_lossy();
+    if raw.is_empty() {
+        return Err(MediaError::BadData("output path cannot be empty".into()));
+    }
+    if raw.contains('\0') {
+        return Err(MediaError::BadData("output path contains NUL byte".into()));
+    }
+    if raw.starts_with('-') {
+        Ok(format!("./{raw}"))
+    } else {
+        Ok(raw.into_owned())
+    }
+}
+
+/// Write `bytes` to `dest` atomically via a private random temp file in the
+/// same directory. Exclusive creation on every platform (a pre-planted symlink
+/// at a predictable name cannot redirect the write), mode 0600 on Unix, a
+/// symlinked destination is refused, and the temp file is removed on any
+/// failure so failed saves never leave droppings behind.
+pub fn write_via_temp(dest: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let dir = dest.parent().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "destination has no parent directory",
+        )
+    })?;
+    std::fs::create_dir_all(dir)?;
+    if let Ok(meta) = std::fs::symlink_metadata(dest) {
+        if meta.file_type().is_symlink() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "refusing to write through a symlink",
+            ));
+        }
+    }
+    let stem = dest
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "file".into());
+    let tmp = dir.join(format!(".{stem}.{}.tmp", uuid::Uuid::new_v4()));
+    let result = (|| {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, dest)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
 /// Convert `#RRGGBB` to ffmpeg's `0xRRGGBB`.
 pub fn hex_to_ffmpeg_color(hex: &str) -> Result<String, MediaError> {
     let ok =
@@ -120,6 +184,64 @@ pub fn hex_to_ffmpeg_color(hex: &str) -> Result<String, MediaError> {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn output_args_guard_leading_dash_and_reject_bad_paths() {
+        // The exact value that reaches the ffmpeg argv after "-y".
+        assert_eq!(
+            safe_output_arg(Path::new("/tmp/ok/out.mp4")).unwrap(),
+            "/tmp/ok/out.mp4"
+        );
+        assert_eq!(
+            safe_output_arg(Path::new("-looks-like-option.mp4")).unwrap(),
+            "./-looks-like-option.mp4"
+        );
+        assert!(safe_output_arg(Path::new("")).is_err());
+        // Normal output paths with colons stay untouched (ffmpeg URL parser).
+        assert_eq!(
+            safe_output_arg(Path::new("/tmp/dir:name/out.mp4")).unwrap(),
+            "/tmp/dir:name/out.mp4"
+        );
+    }
+
+    #[test]
+    fn write_via_temp_round_trip_and_failure_cleanup() {
+        let dir = std::env::temp_dir().join(format!("wt-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dest = dir.join("data.bin");
+        write_via_temp(&dest, b"hello").expect("write succeeds");
+        assert_eq!(std::fs::read(&dest).unwrap(), b"hello");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+        write_via_temp(&dest, b"second").unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"second");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+        // Failure (destination is a directory -> rename fails) cleans up the
+        // temp file and leaves the blocker and prior data intact.
+        let blocked = dir.join("blocked.bin");
+        std::fs::create_dir(&blocked).unwrap();
+        assert!(write_via_temp(&blocked, b"nope").is_err());
+        assert!(blocked.is_dir());
+        assert!(dest.is_file());
+        let tmp_leftovers = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "tmp"))
+            .count();
+        assert_eq!(tmp_leftovers, 0);
+
+        // Symlinked destination is refused without touching the target.
+        #[cfg(unix)]
+        {
+            let target = dir.join("target.txt");
+            std::fs::write(&target, b"keep").unwrap();
+            std::os::unix::fs::symlink(&target, dir.join("link.bin")).unwrap();
+            assert!(write_via_temp(&dir.join("link.bin"), b"nope").is_err());
+            assert_eq!(std::fs::read(&target).unwrap(), b"keep");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn safe_local_input_rejects_protocols_and_guards_leading_dash() {
